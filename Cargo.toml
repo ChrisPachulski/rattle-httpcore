@@ -1,0 +1,9 @@
+[package]
+name = "rattle_httpcore"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "HTTP types, bodies and HTTP/1.1 messages without I/O: a replacement for http and for parts of http-body, bytes and hyper"
+publish = false
+
+[dependencies]
