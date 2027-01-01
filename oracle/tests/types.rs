@@ -90,8 +90,7 @@ macro_rules! describe {
             }
 
             pub fn name(bytes: &[u8]) -> String {
-                // `http` takes a quote here, which isn't valid in a name, and refuses it elsewhere.
-                let lower = HeaderName::from_lowercase(bytes).is_ok() && !bytes.contains(&b'"');
+                let lower = HeaderName::from_lowercase(bytes).is_ok();
                 match HeaderName::from_bytes(bytes) {
                     Ok(name) => format!("{name} {name:?} {lower}"),
                     Err(e) => format!("{e} {lower}"),
@@ -164,6 +163,10 @@ macro_rules! describe {
                         }
                         7 => format!("{:?}", map.get(*name)),
                         8 => format!("{:?}", map.get_all(*name).iter().collect::<Vec<_>>()),
+                        9 => {
+                            map.retain(|key, value| key != *name || value.as_bytes() != text.as_bytes());
+                            String::new()
+                        }
                         _ => {
                             for value in map.values_mut() {
                                 value.set_sensitive(true);
@@ -319,7 +322,7 @@ fn names_values_methods_and_statuses() {
         assert_eq!(port::name(&bytes), real::name(&bytes), "{size}");
     }
     for known in [
-        "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH", "CONNECT",
+        "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH", "CONNECT", "QUERY",
     ] {
         assert_eq!(
             port::method(known.as_bytes()),
@@ -358,7 +361,7 @@ fn header_maps() {
         let changes: Vec<(u8, &str, &str)> = (0..random.below(25))
             .map(|_| {
                 (
-                    random.below(10) as u8,
+                    random.below(11) as u8,
                     random.pick(&NAMES),
                     random.pick(&["1", "2", "3"]),
                 )
@@ -518,9 +521,8 @@ fn with_core(
             encoder.encode(piece.as_bytes(), &mut out);
         }
     }
-    if encoder.end(&mut out).is_err() && matches!(content, Content::Chunks(_)) {
-        // Less than was announced, which hyper notices before it sends anything. If the body says
-        // that its first piece is the last one, it sends that.
+    if encoder.end(&mut out).is_err() {
+        // Less than was announced, which hyper notices before it sends anything.
         return (String::new(), "no response".to_string());
     }
     let sent = out.escape_ascii().to_string();

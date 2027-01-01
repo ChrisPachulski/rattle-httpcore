@@ -1,0 +1,140 @@
+-- What is written in chunks is read back as it was.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌
+from Rattle.rattle_httpcore.specs use
+    Ended, IsSize, Reading, before, chunk_with, chunks, end_of_chunks, hex_digit, reads, size_from, starts
+from Rattle.rattle_httpcore.types use
+    Chunked, Content, ContentLf, Size, SizeLf, Start, h1-decode-Chunks as Chunks, h1-decode-State as State
+from native.Bool use ltb
+from native.List use drop, drop-length, length, length-append, take, take-length, take-append, drop-append
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+abbrev pub in_state : State → ℕ → Chunks
+in_state state left = record { state = state; left = left; extensions = 0; trailers = []; trailer_count = 0 }
+
+grows : (digits : List ℕ) (so_far size : ℕ) → size_from so_far digits ≡ Some size → so_far ≤ size
+grows [] so_far size is = grind only is
+grows (byte ∷ rest) so_far size is = by_digit (hex_digit byte) (λ next is. grows rest next size is) is
+  where
+    by_digit : (digit : Option ℕ)
+        → ((next : ℕ) → size_from next rest ≡ Some size → next ≤ size)
+        → (elim digit [ Some digit ↦ size_from (so_far * 16 + digit) rest | None ↦ None ]) ≡ Some size
+        → so_far ≤ size
+    by_digit (Some digit) later is = omega only (later (so_far * 16 + digit) is)
+    by_digit None _ is = absurd (grind only is)
+
+-- The digits of a size are read, whatever follows.
+size_read : (digits : List ℕ) (so_far size : ℕ) (more : List ℕ)
+    → size_from so_far digits ≡ Some size
+    → size < 18446744073709551616
+    → chunks (in_state Size so_far) (digits ++ more) ≡ chunks (in_state Size size) more
+size_read [] so_far size more is small = ap (λ left. chunks (in_state Size left) more) (grind only is)
+size_read (byte ∷ rest) so_far size more is small =
+    by_digit (hex_digit byte) refl (λ next is. size_read rest next size more is small) (grows rest) is
+  where
+    goes : (digit : ℕ) → hex_digit byte ≡ Some digit → so_far * 16 + digit < 18446744073709551616
+        → chunks (in_state Size so_far) (byte ∷ (rest ++ more)) ≡ chunks (in_state Size (so_far * 16 + digit)) (rest ++ more)
+    goes digit is fits = grind only (is, fits)
+
+    by_digit : (digit : Option ℕ)
+        → hex_digit byte ≡ digit
+        → ((next : ℕ) → size_from next rest ≡ Some size
+          → chunks (in_state Size next) (rest ++ more) ≡ chunks (in_state Size size) more)
+        → ((next last : ℕ) → size_from next rest ≡ Some last → next ≤ last)
+        → (elim digit [ Some digit ↦ size_from (so_far * 16 + digit) rest | None ↦ None ]) ≡ Some size
+        → chunks (in_state Size so_far) (byte ∷ (rest ++ more)) ≡ chunks (in_state Size size) more
+    by_digit (Some digit) found later grow is =
+        goes digit found (omega only (grow (so_far * 16 + digit) size is, small)) ∙ later (so_far * 16 + digit) is
+    by_digit None _ _ _ is = absurd (grind only is)
+
+-- The first digit is read like the others.
+starts_same : (byte : ℕ) (rest : List ℕ) (digit : ℕ)
+    → hex_digit byte ≡ Some digit
+    → chunks (in_state Start 0) (byte ∷ rest) ≡ chunks (in_state Size 0) (byte ∷ rest)
+starts_same byte rest digit is = grind only is
+
+first_digit : (byte : ℕ) (rest : List ℕ) (size : ℕ)
+    → size_from 0 (byte ∷ rest) ≡ Some size → (digit : ℕ) × (hex_digit byte ≡ Some digit)
+first_digit byte rest size is = by_digit (hex_digit byte) refl is
+  where
+    by_digit : (digit : Option ℕ)
+        → hex_digit byte ≡ digit
+        → (elim digit [ Some digit ↦ size_from (0 * 16 + digit) rest | None ↦ None ]) ≡ Some size
+        → (digit : ℕ) × (hex_digit byte ≡ Some digit)
+    by_digit (Some digit) found _ = (digit, found)
+    by_digit None _ is = absurd (grind only is)
+
+-- Content is read up to its size, and then the line break after it.
+content_read : (content rest : List ℕ)
+    → chunks (in_state Content (length content)) (content ++ (13 ∷ (10 ∷ rest))) ≡ before content (chunks (in_state Start 0) rest)
+content_read [] rest = sym (none (chunks (in_state Start 0) rest))
+  where
+    none : (it : Reading) → before [] it ≡ it
+    none it = grind
+content_read (byte ∷ content) rest =
+    one (content ++ (13 ∷ (10 ∷ rest)))
+      ∙ ap (before [ byte ]) (content_read content rest)
+      ∙ twice (chunks (in_state Start 0) rest)
+  where
+    less : (count : ℕ) → suc count - 1 ≡ count
+    less count = omega
+
+    one : (more : List ℕ)
+        → chunks (in_state Content (suc (length content))) (byte ∷ more)
+          ≡ before [ byte ] (chunks (in_state Content (length content)) more)
+    one more = grind (less (length content))
+
+    twice : (it : Reading) → before [ byte ] (before content it) ≡ before (byte ∷ content) it
+    twice it = grind
+
+joined : (one two three : List ℕ) → (one ++ two) ++ three ≡ one ++ (two ++ three)
+joined [] two three = refl
+joined (x ∷ one) two three = ap (x ∷◌) (joined one two three)
+
+-- `write_chunk` and the decoder's reading are inverse: the data comes back, and reading goes on right after the chunk.
+pub chunk_is_read_back : (digits content rest : List ℕ)
+    → 0 < length content
+    → length content < 18446744073709551616
+    → IsSize digits (length content)
+    → reads (starts Chunked) (chunk_with digits content ++ rest) ≡ before content (reads (starts Chunked) rest)
+chunk_is_read_back [] content rest some small is = absurd (omega only is.0)
+chunk_is_read_back (byte ∷ digits) content rest some small is =
+    let after = content ++ (13 ∷ (10 ∷ rest)) in
+    let (digit, found) = first_digit byte digits (length content) is.1 in
+    ap (chunks (in_state Start 0)) (laid_out)
+      ∙ starts_same byte (digits ++ (13 ∷ (10 ∷ after))) digit found
+      ∙ size_read (byte ∷ digits) 0 (length content) (13 ∷ (10 ∷ after)) is.1 small
+      ∙ line_read after
+      ∙ content_read content rest
+  where
+    laid_out : chunk_with (byte ∷ digits) content ++ rest ≡ (byte ∷ digits) ++ (13 ∷ (10 ∷ (content ++ (13 ∷ (10 ∷ rest)))))
+    laid_out =
+        joined (byte ∷ digits) (13 ∷ (10 ∷ (content ++ [ 13, 10 ]))) rest
+          ∙ ap (λ more. (byte ∷ digits) ++ (13 ∷ (10 ∷ more))) (joined content [ 13, 10 ] rest)
+
+    line_read : (more : List ℕ)
+        → chunks (in_state Size (length content)) (13 ∷ (10 ∷ more)) ≡ chunks (in_state Content (length content)) more
+    line_read more = grind (some)
+
+-- And `write_end` ends the body, with no trailers.
+pub end_is_read_back : (rest : List ℕ) → reads (starts Chunked) (end_of_chunks ++ rest) ≡ Ended [] [] rest
+end_is_read_back [] = refl
+end_is_read_back (_ ∷ _) = refl
+
+-- One more digit after others.
+pub size_and_digit : (digits : List ℕ) (so_far size byte digit : ℕ)
+    → size_from so_far digits ≡ Some size
+    → hex_digit byte ≡ Some digit
+    → size_from so_far (digits ++ [ byte ]) ≡ Some (size * 16 + digit)
+size_and_digit [] so_far size byte digit is found = grind only (is, found)
+size_and_digit (first ∷ rest) so_far size byte digit is found =
+    by_digit (hex_digit first) (λ next is. size_and_digit rest next size byte digit is found) is
+  where
+    by_digit : (one : Option ℕ)
+        → ((next : ℕ) → size_from next rest ≡ Some size → size_from next (rest ++ [ byte ]) ≡ Some (size * 16 + digit))
+        → (elim one [ Some digit ↦ size_from (so_far * 16 + digit) rest | None ↦ None ]) ≡ Some size
+        → (elim one [ Some digit ↦ size_from (so_far * 16 + digit) (rest ++ [ byte ]) | None ↦ None ])
+          ≡ Some (size * 16 + digit)
+    by_digit (Some one) later is = later (so_far * 16 + one) is
+    by_digit None _ is = absurd (grind only is)

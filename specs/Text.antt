@@ -1,0 +1,75 @@
+-- Header values as text, and lists with commas in them.
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use [], ◌∷◌
+
+abbrev pub every : (ℕ → Bool) → List ℕ → Bool
+every _ [] = true
+every fits (byte ∷ rest) = fits byte && every fits rest
+
+abbrev pub any : (List ℕ → Bool) → List (List ℕ) → Bool
+any _ [] = false
+any fits (part ∷ rest) = fits part || any fits rest
+
+abbrev pub is_blank : ℕ → Bool
+is_blank byte = eqb byte 32 || eqb byte 9
+
+-- ASCII's printing characters, and tabs.
+abbrev pub is_visible : ℕ → Bool
+is_visible byte = (leb 32 byte && leb byte 126) || eqb byte 9
+
+abbrev pub lower : ℕ → ℕ
+lower byte = cond (leb 65 byte && leb byte 90) (byte + 32) byte
+
+-- Whether they are the same but for upper and lower case letters.
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb (lower x) (lower y) && same xs ys
+
+abbrev pub trim_start : List ℕ → List ℕ
+trim_start [] = []
+trim_start (byte ∷ rest) = cond (is_blank byte) (trim_start rest) (byte ∷ rest)
+
+abbrev pub onto : ℕ → List ℕ → List ℕ
+onto byte [] = cond (is_blank byte) [] [ byte ]
+onto byte (next ∷ rest) = byte ∷ (next ∷ rest)
+
+abbrev pub trim_end : List ℕ → List ℕ
+trim_end [] = []
+trim_end (byte ∷ rest) = onto byte (trim_end rest)
+
+-- Without the blanks around it.
+abbrev pub trim : List ℕ → List ℕ
+trim text = trim_end (trim_start text)
+
+abbrev pub onto_first : ℕ → List (List ℕ) → List (List ℕ)
+onto_first byte [] = [ [ byte ] ]
+onto_first byte (part ∷ rest) = (byte ∷ part) ∷ rest
+
+-- What is between its commas.
+abbrev pub parts : List ℕ → List (List ℕ)
+parts [] = [ [] ]
+parts (byte ∷ rest) = cond (eqb byte 44) ([] ∷ parts rest) (onto_first byte (parts rest))
+
+abbrev pub last_or : List ℕ → List (List ℕ) → List ℕ
+last_or before [] = before
+last_or _ (part ∷ rest) = last_or part rest
+
+-- A text was cut at its first comma.
+abbrev pub Cuts : (text part : List ℕ) → (rest : Option (RefValue (List ℕ))) → Type 0
+Cuts text part None = parts text ≡ [ part ]
+Cuts text part (Some rest) = parts text ≡ part ∷ parts rest.now
+
+-- Whether one of a value's options is this one.
+abbrev pub has_option : (option : List ℕ) → List ℕ → Bool
+has_option option value = every is_visible value && any (λ part. same option (trim part)) (parts value)
+
+-- Whether the last of a `transfer-encoding`'s codings is "chunked".
+abbrev pub ends_chunked : List ℕ → Bool
+ends_chunked value =
+    every is_visible value && same [ 99, 104, 117, 110, 107, 101, 100 ] (trim (last_or [] (parts value)))

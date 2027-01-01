@@ -1,5 +1,6 @@
 use std::fmt;
 
+use super::chunk::{write_chunk, write_end};
 use super::{content_length, has_option, is_chunked, parse_length};
 use crate::header::{self, HeaderMap, HeaderName, HeaderValue};
 use crate::method::Method;
@@ -81,9 +82,7 @@ impl Encoder {
     pub fn encode(&mut self, data: &[u8], out: &mut Vec<u8>) {
         match &mut self.kind {
             Kind::Chunked(_) => {
-                chunk_size(data.len(), out);
-                out.extend_from_slice(data);
-                out.extend_from_slice(b"\r\n");
+                write_chunk(data, out);
             }
             Kind::Length(left) => {
                 let count = usize::try_from(*left).unwrap_or(usize::MAX).min(data.len());
@@ -98,7 +97,7 @@ impl Encoder {
     pub fn end(&self, out: &mut Vec<u8>) -> Result<(), u64> {
         match &self.kind {
             Kind::Chunked(_) => {
-                out.extend_from_slice(b"0\r\n\r\n");
+                write_end(out);
                 Ok(())
             }
             Kind::Length(0) | Kind::UntilClose => Ok(()),
@@ -115,7 +114,7 @@ impl Encoder {
         let mut allowed = HeaderMap::new();
         for (name, value) in &trailers {
             if announced.contains(name) && may_be_trailer(name) {
-                allowed.insert(name, value.clone());
+                allowed.append(name, value.clone());
             }
         }
         if allowed.is_empty() {
@@ -126,10 +125,6 @@ impl Encoder {
         out.extend_from_slice(b"\r\n");
         true
     }
-}
-
-fn chunk_size(size: usize, out: &mut Vec<u8>) {
-    out.extend_from_slice(format!("{:X}\r\n", size).as_bytes());
 }
 
 fn may_be_trailer(name: &HeaderName) -> bool {
@@ -412,7 +407,8 @@ fn set_framing(parts: &mut request::Parts, body: BodySize) -> Encoder {
         return Encoder::new(Kind::Length(0));
     }
     let announced = content_length(headers);
-    if parts.version != Version::HTTP_11 {
+    // HTTP/2 requests are written as HTTP/1.1.
+    if !matches!(parts.version, Version::HTTP_11 | Version::HTTP_2) {
         headers.remove(header::TRANSFER_ENCODING);
         return match (announced, body) {
             (Some(length), _) => Encoder::new(Kind::Length(length)),
@@ -429,9 +425,7 @@ fn set_framing(parts: &mut request::Parts, body: BodySize) -> Encoder {
                 HeaderValue::try_from(joined).expect("both parts are valid"),
             );
         }
-        if announced.is_some() {
-            headers.remove(header::CONTENT_LENGTH);
-        }
+        headers.remove(header::CONTENT_LENGTH);
         return chunked_request(headers);
     }
     match (announced, body) {
@@ -441,6 +435,8 @@ fn set_framing(parts: &mut request::Parts, body: BodySize) -> Encoder {
             Encoder::new(Kind::Length(0))
         }
         _ => {
+            // One that is no number.
+            headers.remove(header::CONTENT_LENGTH);
             headers.insert(
                 header::TRANSFER_ENCODING,
                 HeaderValue::from_static("chunked"),

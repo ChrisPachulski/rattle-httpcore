@@ -1,10 +1,12 @@
+//! Header names. This is `src/header/name.rt` without its contracts, for cargo. `oracle/tests/twin.rs` compares the two.
+
 use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
 use crate::bytes::Bytes;
-use crate::method::is_token;
+use crate::token::is_name;
 use crate::text::Text;
 
 /// A header's name, in lower case.
@@ -141,24 +143,49 @@ names! {
 
 /// The number of a name in any case.
 fn standard(name: &[u8]) -> Option<u8> {
-    let first = (*name.first()?).to_ascii_lowercase();
-    for (i, known) in NAMES.iter().enumerate() {
-        let known = known.as_bytes();
-        if known.len() == name.len() && known[0] == first && known.eq_ignore_ascii_case(name) {
-            return Some(i as u8);
+    let (start, end) = starting_with((*name.first()?).to_ascii_lowercase());
+    for at in start..end {
+        let known = NAMES[at].as_bytes();
+        if known.len() == name.len() && known.eq_ignore_ascii_case(name) {
+            return Some(at as u8);
         }
     }
     None
 }
 
+/// Where the names with this first letter are in `NAMES`. A test looks up every name.
+fn starting_with(letter: u8) -> (usize, usize) {
+    match letter {
+        b'a' => (0, 17),
+        b'c' => (17, 31),
+        b'd' => (31, 33),
+        b'e' => (33, 36),
+        b'f' => (36, 38),
+        b'h' => (38, 39),
+        b'i' => (39, 44),
+        b'l' => (44, 47),
+        b'm' => (47, 48),
+        b'o' => (48, 49),
+        b'p' => (49, 54),
+        b'r' => (54, 59),
+        b's' => (59, 67),
+        b't' => (67, 70),
+        b'u' => (70, 73),
+        b'v' => (73, 75),
+        b'w' => (75, 77),
+        b'x' => (77, 81),
+        _ => (0, 0),
+    }
+}
+
 impl HeaderName {
     /// Upper case letters become lower case.
     pub fn from_bytes(name: &[u8]) -> Result<HeaderName, InvalidHeaderName> {
+        if name.len() > MAX_LEN || !is_name(name) {
+            return Err(InvalidHeaderName(()));
+        }
         if let Some(at) = standard(name) {
             return Ok(HeaderName(Repr::Standard(at)));
-        }
-        if name.is_empty() || name.len() > MAX_LEN || !name.iter().all(|b| is_token(*b)) {
-            return Err(InvalidHeaderName(()));
         }
         match std::str::from_utf8(name) {
             Ok(text) if name.iter().any(|b| b.is_ascii_uppercase()) => Ok(HeaderName(Repr::Other(

@@ -35,6 +35,13 @@ impl Error {
     }
 }
 
+impl Error {
+    /// Whether it is that a URI's part is empty text.
+    pub(crate) fn is_empty_uri(&self) -> bool {
+        matches!(&self.0, Kind::Uri(e) if e.is_empty())
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {

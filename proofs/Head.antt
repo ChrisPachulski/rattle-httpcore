@@ -1,0 +1,196 @@
+-- What `src/h1/head.rt` and `src/method.rt` need.
+from RattleGenerated.Prelude use ThisTarget
+
+mod Head ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_httpcore.crate.needs use
+    h1-head-fields-loop-rest-preserved-goal, h1-head-fields-returns-then-first-eq10-goal,
+    header-name-impl-HeaderName-from_bytes-returns-goal, h1-head-span-loop-at-preserved-goal, h1-head-span-returns-goal, method-impl-Method-from_bytes-returns-in-Err-goal
+from Rattle.rattle_httpcore.crate.proofs.Lines use ended, onto_many, onward
+from Rattle.rattle_httpcore.crate.proofs.Words use append_none, drop_next, take_next
+from Rattle.rattle_httpcore.specs use
+    AreFields, Field, IsText, Reads, Step, after_in, and_then, every, field_line, field_of, fields, first_in, is_header_name, is_in, is_name, is_ok,
+    is_token, line_end
+from Rattle.rattle_httpcore.types use Header, h1-framing-RawHeader as RawHeader
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Str use IsAscii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Err, List, Ok, Some, ◌≡◌
+from native.List use drop, drop_of_length-le, get_elem?, length, take
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use [], ◌++◌, ◌∷◌, map
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+names_are_ascii : (text : List ℕ) → every is_token text ≡ true → IsAscii text
+names_are_ascii [] is _ _ less _ = absurd (omega only less)
+names_are_ascii (first ∷ rest) is zero byte _ found = grind only (is, found)
+names_are_ascii (first ∷ rest) is (suc at) byte less found =
+    names_are_ascii rest (grind only is) at byte (omega only less) found
+
+pub method-impl-Method-from_bytes-returns-in-Err {𝓁} : method-impl-Method-from_bytes-returns-in-Err-goal {𝓁}
+method-impl-Method-from_bytes-returns-in-Err known =
+    absurd (subst (λ it. elim it [
+        | Ok text ↦ IsUtf8 known.args.name.now × (text.now ≡ known.args.name.now)
+        | Err _ ↦ ¬ (IsUtf8 known.args.name.now) ]) known.in-Err.is known.from_utf8.ensures.value
+      (utf8_of_ascii known.args.name.now
+        (names_are_ascii known.args.name.now (grind only (known.is_name.ensures.value, known.if-not-is_name.is)))))
+
+pub header-name-impl-HeaderName-from_bytes-returns {𝓁} : header-name-impl-HeaderName-from_bytes-returns-goal {𝓁}
+header-name-impl-HeaderName-from_bytes-returns known =
+    let name = known.args.name.now in
+    let is : is_name name ≡ true = sym known.is_name.ensures.value ∙ known.if-not-is_name.is in
+    let fits : is_header_name name ≡ true =
+        grind only (is, known.if-len-gt65535.is, known.len.ensures.value) in
+    elim known.after-match-from_utf8.branch [
+      | inl way ↦ ap is_ok way.value-is ∙ sym fits
+      | inr (inl way) ↦ ap is_ok way.value-is ∙ sym fits
+      | inr (inr way) ↦
+          absurd (subst (λ it. elim it [
+              | Ok text ↦ IsUtf8 name × (text.now ≡ name)
+              | Err _ ↦ ¬ (IsUtf8 name) ]) way.in-Err.is known.from_utf8.ensures.value
+            (utf8_of_ascii name (names_are_ascii name (grind only is)))) ]
+
+-- ---- Spans
+
+behind : (one two three : List ℕ) → (one ++ two) ++ three ≡ one ++ (two ++ three)
+behind [] two three = refl
+behind (x ∷ one) two three = ap (x ∷◌) (behind one two three)
+
+first_on : (fits : ℕ → Bool) (byte : ℕ) (rest : List ℕ) → fits byte ≡ true → first_in fits (byte ∷ rest) ≡ byte ∷ first_in fits rest
+first_on fits byte rest is = grind only is
+
+first_off : (fits : ℕ → Bool) (byte : ℕ) (rest : List ℕ) → fits byte ≡ false → first_in fits (byte ∷ rest) ≡ []
+first_off fits byte rest is = grind only is
+
+after_on : (fits : ℕ → Bool) (byte : ℕ) (rest : List ℕ) → fits byte ≡ true → after_in fits (byte ∷ rest) ≡ after_in fits rest
+after_on fits byte rest is = grind only is
+
+after_off : (fits : ℕ → Bool) (byte : ℕ) (rest : List ℕ) → fits byte ≡ false → after_in fits (byte ∷ rest) ≡ byte ∷ rest
+after_off fits byte rest is = grind only is
+
+pub h1-head-span-loop-at-preserved {𝓁} : h1-head-span-loop-at-preserved-goal {𝓁}
+h1-head-span-loop-at-preserved known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let byte = known.element-text.value in
+    let fits = is_in known.args.class in
+    let fit : fits byte ≡ true = sym known.is_in.ensures.value ∙ known.if-is_in.is in
+    let next = drop_next text at byte known.element-text.is in
+    (grind only (known.at.is, known.if-at-len.is, known.len.ensures.value),
+      known.loop-at.invariant.1
+        ∙ ap (λ rest. take at text ++ first_in fits rest) next
+        ∙ ap (take at text ++◌) (first_on fits byte (drop (at + 1) text) fit)
+        ∙ sym (behind (take at text) [ byte ] (first_in fits (drop (at + 1) text)))
+        ∙ ap (λ all. all ++ first_in fits (drop (at + 1) text)) (sym (take_next text at byte known.element-text.is))
+        ∙ ap (λ count. take count text ++ first_in fits (drop count text)) (sym known.at.is),
+      known.loop-at.invariant.2
+        ∙ ap (after_in fits) next
+        ∙ after_on fits byte (drop (at + 1) text) fit
+        ∙ ap (λ count. after_in fits (drop count text)) (sym known.at.is))
+
+pub h1-head-span-returns {𝓁} : h1-head-span-returns-goal {𝓁}
+h1-head-span-returns known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let fits = is_in known.args.class in
+    let none : first_in fits (drop at text) ≡ [] = elim known.not-then-at-len.branch [
+      | inl way ↦ ap (first_in fits) (drop_of_length-le text (grind only (way.if-at-len.is, known.len.ensures.value)))
+      | inr way ↦
+          ap (first_in fits) (drop_next text at way.element-text.value way.element-text.is)
+            ∙ first_off fits way.element-text.value (drop (at + 1) text) (sym way.is_in.ensures.value ∙ way.if-is_in.is) ] in
+    let all : after_in fits (drop at text) ≡ drop at text = elim known.not-then-at-len.branch [
+      | inl way ↦
+          let over = drop_of_length-le text (grind only (way.if-at-len.is, known.len.ensures.value)) in
+          ap (after_in fits) over ∙ sym over
+      | inr way ↦
+          let next = drop_next text at way.element-text.value way.element-text.is in
+          ap (after_in fits) next
+            ∙ after_off fits way.element-text.value (drop (at + 1) text) (sym way.is_in.ensures.value ∙ way.if-is_in.is)
+            ∙ sym next ] in
+    (known.checked_subslice.ensures.picks
+        ∙ sym (known.loop-at.invariant.1 ∙ ap (take at text ++◌) none ∙ append_none (take at text)),
+      known.checked_subslice-2.ensures.picks ∙ sym (known.loop-at.invariant.2 ∙ all))
+
+-- ---- Header fields
+
+ends_with : (whole : Step (List Field × List ℕ)) (all : List RawHeader) (line : Step (List ℕ)) (found : RefValue (List ℕ))
+    → whole ≡ (and_then line λ after. Ok (map field_of all, after))
+    → Reads IsText line (Ok found)
+    → Reads AreFields whole (Ok (all, found))
+ends_with whole all (Ok after) found is reads = subst (λ it. Reads AreFields it (Ok (all, found))) (sym is) (refl, reads)
+ends_with whole all (Err _) found is reads = absurd reads
+
+pub h1-head-fields-returns-then-first-eq10 {𝓁} : h1-head-fields-returns-then-first-eq10-goal {𝓁}
+h1-head-fields-returns-then-first-eq10 known =
+    let text = known.loop-rest.rest.now in
+    let all = known.loop-rest.all in
+    let byte = known.element-rest.value in
+    let count = known.args.most - length all in
+    let starts : text ≡ byte ∷ drop 1 text = drop_next text 0 byte known.element-rest.is in
+    let ends : (eqb byte 13 || eqb byte 10) ≡ true = elim known.after-if-first-eq13-2.branch [
+      | inl way ↦ grind only (way.if-first-eq13.is)
+      | inr way ↦ grind only (way.if-first-eq10.is) ] in
+    ends_with (fields known.args.most known.args.text.now) all (line_end Header text) known.in_ok-rest.field-0
+      (known.loop-rest.invariant.1
+        ∙ ap (λ it. and_then (fields count it) (onto_many (map field_of all))) starts
+        ∙ ended count byte (drop 1 text) (map field_of all) ends
+        ∙ ap (λ it. and_then (line_end Header it) λ after. Ok (map field_of all, after)) (sym starts))
+      (subst (Reads IsText (line_end Header text)) known.in_ok-rest.is known.line_end-rest.ensures.value)
+
+map_last : (all : List RawHeader) (one : RawHeader) → map field_of (all ++ [ one ]) ≡ map field_of all ++ [ field_of one ]
+map_last [] one = refl
+map_last (first ∷ all) one = ap (field_of first ∷◌) (map_last all one)
+
+length_last : (all : List RawHeader) (one : RawHeader) → length (all ++ [ one ]) ≡ length all + 1
+length_last [] one = refl
+length_last (_ ∷ all) one = ap suc (length_last all one) ∙ later (length all)
+  where
+    later : (count : ℕ) → suc (count + 1) ≡ suc count + 1
+    later count = omega
+
+goes_with : (count byte : ℕ) (tail : List ℕ) (before : List Field) (found : RawHeader × RefValue (List ℕ))
+    (line : Step (Field × List ℕ))
+    → (eqb byte 13 || eqb byte 10) ≡ false
+    → is_token byte ≡ true
+    → field_line (byte ∷ tail) ≡ line
+    → Reads (λ stated found. (field_of found.0 ≡ stated.0) × (found.1.now ≡ stated.1)) line (Ok found)
+    → and_then (fields (suc count) (byte ∷ tail)) (onto_many before)
+      ≡ and_then (fields count found.1.now) (onto_many (before ++ [ field_of found.0 ]))
+goes_with count byte tail before found (Ok (field, after)) no_end is_name is reads =
+    onward count byte tail before field after no_end is_name is
+      ∙ ap (λ it. and_then (fields count it) (onto_many (before ++ [ field ]))) (sym reads.1)
+      ∙ ap (λ it. and_then (fields count found.1.now) (onto_many (before ++ [ it ]))) (sym reads.0)
+goes_with count byte tail before found (Err _) no_end is_name is reads = absurd reads
+
+one_less : (most have : ℕ) → have < most → most - have ≡ suc (most - (have + 1))
+one_less most have less = omega
+
+pub h1-head-fields-loop-rest-preserved {𝓁} : h1-head-fields-loop-rest-preserved-goal {𝓁}
+h1-head-fields-loop-rest-preserved known =
+    let text = known.loop-rest.rest.now in
+    let all = known.loop-rest.all in
+    let byte = known.element-rest.value in
+    let most = known.args.most in
+    let found = known.in_ok-field.field-0 in
+    let next = known.borrow-push.new in
+    let pushed : next ≡ all ++ [ found.0 ] = known.push.ensures.value in
+    let counted : length next ≡ length all + 1 = ap length pushed ∙ length_last all found.0 in
+    let starts : text ≡ byte ∷ drop 1 text = drop_next text 0 byte known.element-rest.is in
+    let less : length all < most = grind only (known.len.ensures.value, known.if-len-most.is) in
+    (grind only (counted, less),
+      known.loop-rest.invariant.1
+        ∙ ap (λ count. and_then (fields count text) (onto_many (map field_of all))) (one_less most (length all) less)
+        ∙ ap (λ it. and_then (fields (suc (most - (length all + 1))) it) (onto_many (map field_of all))) starts
+        ∙ goes_with (most - (length all + 1)) byte (drop 1 text) (map field_of all) found (field_line text)
+            (grind only (known.if-first-eq13.is, known.if-first-eq10.is))
+            (sym known.is_token.ensures.value ∙ known.if-not-is_token.is) (ap field_line (sym starts))
+            (subst (Reads (λ stated found. (field_of found.0 ≡ stated.0) × (found.1.now ≡ stated.1)) (field_line text))
+              known.in_ok-field.is known.field_line-field.ensures.value)
+        ∙ ap (λ count. and_then (fields (most - count) found.1.now) (onto_many (map field_of all ++ [ field_of found.0 ])))
+            (sym counted)
+        ∙ ap (λ it. and_then (fields (most - length next) found.1.now) (onto_many it))
+            (sym (ap (map field_of) pushed ∙ map_last all found.0)))

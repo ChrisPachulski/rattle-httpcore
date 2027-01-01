@@ -7,7 +7,8 @@ rattle_library(
     deps = ["@rattle//library/std"],
 )
 
-# Runs the crate's #[test] functions.
+# Runs the crate's #[test] functions. The library is proved; the program that runs its tests can't be, because the
+# library uses a part of std (an error's downcast_ref) that std's own theorem leaves out.
 rattle_test(
     name = "rattle_httpcore_test",
     crate = ":rattle_httpcore",

@@ -1,0 +1,227 @@
+-- How the head of a message is read: RFC 9112, sections 2 to 5, as httparse 1.10.1 reads it. An `\n` ends a line too.
+from Prim.Native.Nat use ℕ, suc, zero
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, ◌≡◌
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.rattle_httpcore.specs.Framing use Field, field_of, is_digit
+from Rattle.rattle_httpcore.specs.Header use is_token, is_value_byte
+from Rattle.rattle_httpcore.specs.Text use is_blank, trim_end
+from Rattle.rattle_httpcore.types use
+    Blank, Header, Method, Status, Target, Token, TooLarge, Uri, Value, Version, h1-framing-ParseError as ParseError, h1-framing-RawHeader as RawHeader,
+    h1-head-Class as Class, h1-head-Partial as Partial, h1-head-RawLine as RawLine, h1-head-RawRequest as RawRequest, h1-head-RawResponse as RawResponse
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use [], map, ◌∷◌
+
+-- Something was read, or it has to go on, or it is refused.
+abbrev pub Step : Type 0 → Type 0
+Step A = Result A (Result Partial ParseError)
+
+abbrev pub goes_on : {A : Type 0} → Step A
+goes_on = Err (Ok (record {}))
+
+abbrev pub refuse : {A : Type 0} → ParseError → Step A
+refuse error = Err (Err error)
+
+abbrev pub and_then : {A B : Type 0} → Step A → (A → Step B) → Step B
+and_then (Ok found) next = next found
+and_then (Err why) _ = Err why
+
+-- The code's result is what is stated, where `is` compares what was found.
+abbrev pub Reads : {A B : Type 0} → (is : A → B → Type 0) → (stated : Step A) → (result : Step B) → Type 0
+Reads is (Ok stated) (Ok found) = is stated found
+Reads is (Ok _) (Err _) = ⊥
+Reads is (Err _) (Ok _) = ⊥
+Reads is (Err stated) (Err why) = why ≡ stated
+
+abbrev pub IsText : List ℕ → RefValue (List ℕ) → Type 0
+IsText stated found = found.now ≡ stated
+
+abbrev pub is_target_byte : ℕ → Bool
+is_target_byte byte = ltb 32 byte && not (eqb byte 127)
+
+abbrev pub is_in : Class → ℕ → Bool
+is_in Token = is_token
+is_in Target = is_target_byte
+is_in Value = is_value_byte
+is_in Blank = is_blank
+
+-- ---- Words and lines
+
+abbrev pub first_in : (ℕ → Bool) → List ℕ → List ℕ
+first_in _ [] = []
+first_in fits (byte ∷ rest) = cond (fits byte) (byte ∷ first_in fits rest) []
+
+abbrev pub after_in : (ℕ → Bool) → List ℕ → List ℕ
+after_in _ [] = []
+after_in fits (byte ∷ rest) = cond (fits byte) (after_in fits rest) (byte ∷ rest)
+
+-- A word of one byte or more, and the space after it. Gives the word and what follows.
+abbrev pub word : (ℕ → Bool) → ParseError → List ℕ → Step (List ℕ × List ℕ)
+word fits error text = elim (after_in fits text) [
+  | [] ↦ goes_on
+  | byte ∷ rest ↦ cond (eqb byte 32 && ltb 0 (length (first_in fits text))) (Ok (first_in fits text, rest)) (refuse error) ]
+
+abbrev pub line_end : ParseError → List ℕ → Step (List ℕ)
+line_end _ [] = goes_on
+line_end error (byte ∷ []) = cond (eqb byte 10) (Ok []) (cond (eqb byte 13) goes_on (refuse error))
+line_end error (byte ∷ (next ∷ rest)) =
+    cond (eqb byte 10) (Ok (next ∷ rest)) (cond (eqb byte 13 && eqb next 10) (Ok rest) (refuse error))
+
+-- Empty lines may come before a message.
+abbrev pub skip_lines : List ℕ → Step (List ℕ)
+skip_lines [] = goes_on
+skip_lines (byte ∷ []) = cond (eqb byte 10 || eqb byte 13) goes_on (Ok [ byte ])
+skip_lines (byte ∷ (next ∷ rest)) =
+    cond (eqb byte 10) (skip_lines (next ∷ rest))
+      (cond (eqb byte 13) (cond (eqb next 10) (skip_lines rest) (refuse Header)) (Ok (byte ∷ (next ∷ rest))))
+
+-- Whether they are the same as far as both go.
+abbrev pub agree : List ℕ → List ℕ → Bool
+agree [] _ = true
+agree (_ ∷ _) [] = true
+agree (x ∷ xs) (y ∷ ys) = eqb x y && agree xs ys
+
+-- "HTTP/1.1" or "HTTP/1.0". Gives whether it is 1.1, and what follows.
+abbrev pub version : List ℕ → Step (Bool × List ℕ)
+version text =
+    cond (ltb (length text) 8) (cond (agree text [ 72, 84, 84, 80, 47, 49, 46 ]) goes_on (refuse Version))
+      (cond (agree text [ 72, 84, 84, 80, 47, 49, 46, 49 ]) (Ok (true, drop 8 text))
+        (cond (agree text [ 72, 84, 84, 80, 47, 49, 46, 48 ]) (Ok (false, drop 8 text)) (refuse Version)))
+
+-- ---- Header fields
+
+-- A value, from after the blanks before it to the end of its line.
+abbrev pub value_line : (name : List ℕ) → List ℕ → Step (Field × List ℕ)
+value_line name text =
+    and_then (line_end Header (after_in is_value_byte text))
+      λ rest. Ok (record { name = name; value = trim_end (first_in is_value_byte text) }, rest)
+
+-- `name: value` in one line. No blank comes before the colon.
+abbrev pub field_line : List ℕ → Step (Field × List ℕ)
+field_line text = elim (after_in is_token text) [
+  | [] ↦ goes_on
+  | byte ∷ rest ↦ cond (eqb byte 58) (value_line (first_in is_token text) (after_in is_blank rest)) (refuse Header) ]
+
+abbrev pub onto_fields : Field → List Field × List ℕ → Step (List Field × List ℕ)
+onto_fields field (fields, rest) = Ok (field ∷ fields, rest)
+
+-- Up to `most` fields, and the empty line after them.
+abbrev pub fields : (most : ℕ) → List ℕ → Step (List Field × List ℕ)
+fields _ [] = goes_on
+fields zero (byte ∷ rest) =
+    cond (eqb byte 13 || eqb byte 10) (and_then (line_end Header (byte ∷ rest)) λ after. Ok ([], after))
+      (cond (is_token byte) (and_then (field_line (byte ∷ rest)) λ _. refuse TooLarge) (refuse Header))
+fields (suc most) (byte ∷ rest) =
+    cond (eqb byte 13 || eqb byte 10) (and_then (line_end Header (byte ∷ rest)) λ after. Ok ([], after))
+      (cond (is_token byte)
+        (and_then (field_line (byte ∷ rest)) λ found. and_then (fields most found.1) (onto_fields found.0)) (refuse Header))
+
+abbrev pub AreFields : List Field × List ℕ → List RawHeader × RefValue (List ℕ) → Type 0
+AreFields stated found = (map field_of found.0 ≡ stated.0) × (found.1.now ≡ stated.1)
+
+-- ---- Requests
+
+pub record RequestLine : Type 0 where
+  pub method : List ℕ
+  pub target : List ℕ
+  pub is_http_11 : Bool
+  -- What comes after the line.
+  pub rest : List ℕ
+
+pub record Request : Type 0 where
+  pub line : RequestLine
+  pub headers : List Field
+  -- What comes after the head.
+  pub rest : List ℕ
+
+-- A target has no blank and no control character. What is above ASCII has to be UTF-8 too, which the code checks by
+-- itself.
+abbrev pub request_line : List ℕ → Step RequestLine
+request_line text =
+    and_then (skip_lines text) λ start.
+    and_then (word is_token Method start) λ method.
+    and_then (word is_target_byte Uri method.1) λ target.
+    and_then (version target.1) λ version.
+    and_then (line_end Header version.1) λ rest.
+    Ok (record { method = method.0; target = target.0; is_http_11 = version.0; rest = rest })
+
+abbrev pub request_head : (most : ℕ) → List ℕ → Step Request
+request_head most text =
+    and_then (request_line text) λ line.
+    and_then (fields most line.rest) λ found.
+    Ok (record { line = line; headers = found.0; rest = found.1 })
+
+-- The target that the text has, if it gets that far.
+abbrev pub target_of : List ℕ → Step (List ℕ)
+target_of text =
+    and_then (skip_lines text) λ start.
+    and_then (word is_token Method start) λ method.
+    and_then (word is_target_byte Uri method.1) λ target.
+    Ok target.0
+
+abbrev pub HasBadTarget : List ℕ → Type 0
+HasBadTarget text = elim (target_of text) [ Ok target ↦ ¬ (IsUtf8 target) | Err _ ↦ ⊥ ]
+
+abbrev pub IsLine : RequestLine → RawLine → Type 0
+IsLine stated found =
+    (found.method.now ≡ stated.method)
+    × (found.target.now ≡ stated.target)
+    × (found.is_http_11 ≡ stated.is_http_11)
+    × (found.rest.now ≡ stated.rest)
+
+abbrev pub IsRequest : Request → RawRequest → Type 0
+IsRequest stated found =
+    IsLine stated.line found.line × (map field_of found.headers ≡ stated.headers) × (found.rest.now ≡ stated.rest)
+
+-- ---- Responses
+
+pub record Response : Type 0 where
+  pub is_http_11 : Bool
+  pub status : List ℕ
+  pub reason : List ℕ
+  pub headers : List Field
+  pub rest : List ℕ
+
+-- Three digits.
+abbrev pub status : List ℕ → Step (List ℕ × List ℕ)
+status [] = goes_on
+status (a ∷ []) = cond (is_digit a) goes_on (refuse Status)
+status (a ∷ (b ∷ [])) = cond (is_digit a && is_digit b) goes_on (refuse Status)
+status (a ∷ (b ∷ (c ∷ rest))) =
+    cond (is_digit a && is_digit b && is_digit c) (Ok ([ a, b, c ], rest)) (refuse Status)
+
+abbrev pub after_space : List ℕ → Step (List ℕ)
+after_space [] = goes_on
+after_space (byte ∷ rest) = cond (eqb byte 32) (Ok rest) (refuse Version)
+
+-- The words after the status. They and the space before them may be missing.
+abbrev pub reason : List ℕ → List ℕ × List ℕ
+reason [] = ([], [])
+reason (byte ∷ rest) =
+    cond (eqb byte 32) (first_in is_value_byte rest, after_in is_value_byte rest) ([], byte ∷ rest)
+
+abbrev pub response_head : (most : ℕ) → List ℕ → Step Response
+response_head most text =
+    and_then (skip_lines text) λ start.
+    and_then (version start) λ version.
+    and_then (after_space version.1) λ code.
+    and_then (status code) λ status.
+    and_then (line_end Status (reason status.1).1) λ lines.
+    and_then (fields most lines) λ found.
+    Ok (record {
+      is_http_11 = version.0;
+      status = status.0;
+      reason = (reason status.1).0;
+      headers = found.0;
+      rest = found.1;
+    })
+
+abbrev pub IsResponse : Response → RawResponse → Type 0
+IsResponse stated found =
+    (found.is_http_11 ≡ stated.is_http_11)
+    × (found.status.now ≡ stated.status)
+    × (found.reason.now ≡ stated.reason)
+    × (map field_of found.headers ≡ stated.headers)
+    × (found.rest.now ≡ stated.rest)

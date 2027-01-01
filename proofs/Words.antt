@@ -1,0 +1,62 @@
+-- Lists that are gone through from the front.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, Option, Some, ◌≡◌
+from Rattle.rattle_httpcore.specs use is_blank, last_or, onto, onto_first, parts, same, trim_end
+from native.List use drop, get_elem?, length, take
+from std.Bool use false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- These bytes come before the first of those parts.
+abbrev pub onto_all : List ℕ → List (List ℕ) → List (List ℕ)
+onto_all [] all = all
+onto_all (byte ∷ rest) all = onto_first byte (onto_all rest all)
+
+pub onto_one : (bytes first : List ℕ) (rest : List (List ℕ)) → onto_all bytes (first ∷ rest) ≡ (bytes ++ first) ∷ rest
+onto_one [] first rest = refl
+onto_one (byte ∷ bytes) first rest = ap (onto_first byte) (onto_one bytes first rest)
+
+pub onto_last : (bytes : List ℕ) (byte : ℕ) (all : List (List ℕ))
+    → onto_all (bytes ++ [ byte ]) all ≡ onto_all bytes (onto_first byte all)
+onto_last [] byte all = refl
+onto_last (first ∷ bytes) byte all = ap (onto_first first) (onto_last bytes byte all)
+
+pub append_none : (bytes : List ℕ) → bytes ++ [] ≡ bytes
+append_none [] = refl
+append_none (byte ∷ bytes) = ap (byte ∷◌) (append_none bytes)
+
+pub take_next : (list : List ℕ) (at x : ℕ) → get_elem? list at ≡ Some x → take (at + 1) list ≡ take at list ++ [ x ]
+take_next [] at x is = absurd (grind only is)
+take_next (y ∷ ys) zero x is = grind only is
+take_next (y ∷ ys) (suc at) x is = ap (λ count. take count (y ∷ ys)) (later at) ∙ ap (y ∷◌) (take_next ys at x is)
+  where
+    later : (at : ℕ) → suc at + 1 ≡ suc (at + 1)
+    later at = omega
+
+pub drop_next : (list : List ℕ) (at x : ℕ) → get_elem? list at ≡ Some x → drop at list ≡ x ∷ drop (at + 1) list
+drop_next [] at x is = absurd (grind only is)
+drop_next (y ∷ ys) zero x is = grind only is
+drop_next (y ∷ ys) (suc at) x is = drop_next ys at x is ∙ ap (λ count. x ∷ drop count (y ∷ ys)) (later at)
+  where
+    later : (at : ℕ) → suc (at + 1) ≡ suc at + 1
+    later at = omega
+
+pub same_length : (word text : List ℕ) → same word text ≡ true → length word ≡ length text
+same_length [] [] is = refl
+same_length [] (_ ∷ _) is = absurd (grind only is)
+same_length (_ ∷ _) [] is = absurd (grind only is)
+same_length (x ∷ xs) (y ∷ ys) is = ap suc (same_length xs ys (grind only is))
+
+-- There is always a part, so what is given for none doesn't matter.
+pub last_any : (bytes one two : List ℕ) → last_or one (parts bytes) ≡ last_or two (parts bytes)
+last_any [] one two = refl
+last_any (byte ∷ rest) one two = grind (last_any rest one two)
+
+pub trim_end_blank : (bytes : List ℕ) (byte : ℕ) → is_blank byte ≡ true → trim_end (bytes ++ [ byte ]) ≡ trim_end bytes
+trim_end_blank [] byte is = grind only is
+trim_end_blank (first ∷ bytes) byte is = ap (onto first) (trim_end_blank bytes byte is)
+
+pub trim_end_other : (bytes : List ℕ) (byte : ℕ) → is_blank byte ≡ false → trim_end (bytes ++ [ byte ]) ≡ bytes ++ [ byte ]
+trim_end_other [] byte is = grind only is
+trim_end_other (first ∷ []) byte is = grind (trim_end_other [] byte is)
+trim_end_other (first ∷ (second ∷ bytes)) byte is = ap (onto first) (trim_end_other (second ∷ bytes) byte is)

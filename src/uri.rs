@@ -65,6 +65,12 @@ pub struct InvalidUri(ErrorKind);
 #[derive(Debug)]
 pub struct InvalidUriParts(InvalidUri);
 
+impl InvalidUri {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0 == ErrorKind::Empty
+    }
+}
+
 impl fmt::Display for InvalidUri {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0.text())
@@ -265,7 +271,10 @@ impl fmt::Display for Uri {
             f.write_str("://")?;
         }
         f.write_str(self.authority.as_str())?;
-        f.write_str(self.path())?;
+        // After an authority the `*` would be a part of it.
+        if self.authority.data.is_empty() || self.path() != "*" {
+            f.write_str(self.path())?;
+        }
         if let Some(query) = self.query() {
             f.write_str("?")?;
             f.write_str(query)?;
@@ -497,10 +506,11 @@ impl Scheme {
 
     /// All of `s`.
     fn parse(s: &[u8]) -> Result<Scheme, InvalidUri> {
-        match s {
-            b"http" => return Ok(Scheme::HTTP),
-            b"https" => return Ok(Scheme::HTTPS),
-            _ => {}
+        if s.eq_ignore_ascii_case(b"http") {
+            return Ok(Scheme::HTTP);
+        }
+        if s.eq_ignore_ascii_case(b"https") {
+            return Ok(Scheme::HTTPS);
         }
         if s.len() > MAX_SCHEME_LEN {
             return Err(InvalidUri(ErrorKind::SchemeTooLong));
@@ -882,6 +892,9 @@ impl PathAndQuery {
             [b'/' | b'?' | b'#', ..] => {}
             _ => return Err(InvalidUri(ErrorKind::PathDoesNotStartWithSlash)),
         }
+        if s.len() > MAX_LEN {
+            return Err(InvalidUri(ErrorKind::TooLong));
+        }
         let mut query: Option<usize> = None;
         let mut end = s.len();
         for (i, b) in s.iter().enumerate() {
@@ -1041,6 +1054,8 @@ impl Builder {
         if let Ok(parts) = &mut self.parts {
             match path_and_query.into_part() {
                 Ok(path_and_query) => parts.path_and_query = Some(path_and_query),
+                // Empty text means no path here.
+                Err(e) if e.is_empty_uri() => parts.path_and_query = Some(PathAndQuery::EMPTY),
                 Err(e) => self.parts = Err(e),
             }
         }

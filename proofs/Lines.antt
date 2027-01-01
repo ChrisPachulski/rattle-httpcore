@@ -1,0 +1,96 @@
+-- Heads that are read line by line.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Err, List, Ok, Result, ◌≡◌
+from Rattle.rattle_httpcore.specs use
+    Field, Step, and_then, field_line, fields, is_token, line_end, onto_fields, refuse, skip_lines
+from Rattle.rattle_httpcore.types use Header, TooLarge
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+abbrev pub onto_many : List Field → List Field × List ℕ → Step (List Field × List ℕ)
+onto_many before (after, rest) = Ok (before ++ after, rest)
+
+-- What comes after one field, if so many may come.
+abbrev pub more_fields : (most : ℕ) → Field × List ℕ → Step (List Field × List ℕ)
+more_fields zero _ = refuse TooLarge
+more_fields (suc most) found = and_then (fields most found.1) (onto_fields found.0)
+
+pub fields_at : (most byte : ℕ) (rest : List ℕ)
+    → fields most (byte ∷ rest)
+      ≡ cond (eqb byte 13 || eqb byte 10) (and_then (line_end Header (byte ∷ rest)) λ after. Ok ([], after))
+        (cond (is_token byte) (and_then (field_line (byte ∷ rest)) (more_fields most)) (refuse Header))
+fields_at zero byte rest = refl
+fields_at (suc most) byte rest = refl
+
+joined : {A : Type 0} (one two three : List A) → (one ++ two) ++ three ≡ one ++ (two ++ three)
+joined [] two three = refl
+joined (x ∷ one) two three = ap (x ∷◌) (joined one two three)
+
+pub none_after : {A : Type 0} (list : List A) → list ++ [] ≡ list
+none_after [] = refl
+none_after (x ∷ list) = ap (x ∷◌) (none_after list)
+
+pub onto_twice : (before : List Field) (field : Field) (found : Step (List Field × List ℕ))
+    → and_then (and_then found (onto_fields field)) (onto_many before) ≡ and_then found (onto_many (before ++ [ field ]))
+onto_twice before field (Ok (after, rest)) = ap (λ all. Ok (all, rest)) (sym (joined before [ field ] after))
+onto_twice before field (Err why) = refl
+
+-- A line break is passed over.
+pub skip_one : (byte : ℕ) (rest : List ℕ)
+    → (eqb byte 10 || eqb byte 13) ≡ true
+    → skip_lines (byte ∷ rest) ≡ and_then (line_end Header (byte ∷ rest)) skip_lines
+skip_one byte [] is = by_cases (eqb byte 10) (eqb byte 13) is refl refl
+  where
+    by_cases : (a b : Bool) → (a || b) ≡ true → eqb byte 10 ≡ a → eqb byte 13 ≡ b
+        → skip_lines [ byte ] ≡ and_then (line_end Header [ byte ]) skip_lines
+    by_cases true _ _ one _ = grind (one)
+    by_cases false true _ one two = grind (one, two)
+    by_cases false false is _ _ = absurd (grind only (is))
+skip_one byte (next ∷ rest) is = by_cases (eqb byte 10) (eqb byte 13) (eqb next 10) is refl refl refl
+  where
+    by_cases : (a b c : Bool) → (a || b) ≡ true → eqb byte 10 ≡ a → eqb byte 13 ≡ b → eqb next 10 ≡ c
+        → skip_lines (byte ∷ (next ∷ rest)) ≡ and_then (line_end Header (byte ∷ (next ∷ rest))) skip_lines
+    by_cases true _ _ _ one _ _ = grind (one)
+    by_cases false true true _ one two three = grind (one, two, three)
+    by_cases false true false _ one two three = grind (one, two, three)
+    by_cases false false _ is _ _ _ = absurd (grind only (is))
+
+-- The empty line ends the fields.
+pub ended : (count byte : ℕ) (tail : List ℕ) (before : List Field)
+    → (eqb byte 13 || eqb byte 10) ≡ true
+    → and_then (fields count (byte ∷ tail)) (onto_many before)
+      ≡ and_then (line_end Header (byte ∷ tail)) λ after. Ok (before, after)
+ended count byte tail before is =
+    ap (λ found. and_then found (onto_many before)) (fields_at count byte tail ∙ chosen (eqb byte 13 || eqb byte 10) is)
+      ∙ over (line_end Header (byte ∷ tail))
+  where
+    chosen : {A : Type 0} {one two : A} (test : Bool) → test ≡ true → cond test one two ≡ one
+    chosen true _ = refl
+    chosen false is = absurd (grind only is)
+
+    over : (line : Step (List ℕ))
+        → and_then (and_then line λ after. Ok ([], after)) (onto_many before) ≡ and_then line λ after. Ok (before, after)
+    over (Ok after) = ap (λ all. Ok (all, after)) (none_after before)
+    over (Err _) = refl
+
+-- One more field is read, and then the others.
+pub onward : (count byte : ℕ) (tail : List ℕ) (before : List Field) (field : Field) (after : List ℕ)
+    → (eqb byte 13 || eqb byte 10) ≡ false
+    → is_token byte ≡ true
+    → field_line (byte ∷ tail) ≡ Ok (field, after)
+    → and_then (fields (suc count) (byte ∷ tail)) (onto_many before)
+      ≡ and_then (fields count after) (onto_many (before ++ [ field ]))
+onward count byte tail before field after no_end is_name line =
+    ap (λ found. and_then found (onto_many before))
+      (fields_at (suc count) byte tail
+        ∙ chosen (eqb byte 13 || eqb byte 10) (is_token byte) no_end is_name
+        ∙ ap (λ found. and_then found (more_fields (suc count))) line)
+      ∙ onto_twice before field (fields count after)
+  where
+    chosen : {A : Type 0} {one two three : A} (test other : Bool)
+        → test ≡ false → other ≡ true → cond test one (cond other two three) ≡ two
+    chosen false true _ _ = refl
+    chosen true _ is _ = absurd (grind only is)
+    chosen false false _ is = absurd (grind only is)

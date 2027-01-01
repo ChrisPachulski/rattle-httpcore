@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Agreement
+pub mod Chunk
+pub mod Cuts
+pub mod Framing
+pub mod Head
+pub mod Lines
+pub mod Reads
+pub mod Tactic
+pub mod Words
+pub mod Written
+pub from Rattle.rattle_httpcore.crate.proofs.Tactic use lists as default_tactic
+pub from Rattle.rattle_httpcore.crate.proofs.Chunk use *
+pub from Rattle.rattle_httpcore.crate.proofs.Framing use *
+pub from Rattle.rattle_httpcore.crate.proofs.Head use *
+pub from Rattle.rattle_httpcore.crate.proofs.Reads use *

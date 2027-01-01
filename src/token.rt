@@ -1,0 +1,32 @@
+//! What names of methods and headers are made of. `plain/token.rs` is the same code for cargo.
+
+#![dialect(Rust)]
+
+/// RFC 9110's tokens.
+#[never_panics]
+pub(crate) fn is_token(b: u8) -> bool
+    ensures { result ≡ specs.is_token b }
+{
+    matches!(b,
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
+        | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+'
+        | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
+}
+
+/// Whether it is one or more of those.
+#[never_panics]
+pub(crate) fn is_name(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_name text.now }
+{
+    if text.is_empty() {
+        return false;
+    }
+    let mut rest = text;
+    while !rest.is_empty() {
+        if !is_token(rest[0]) {
+            return false;
+        }
+        rest = &rest[1..];
+    }
+    true
+}

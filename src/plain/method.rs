@@ -1,6 +1,10 @@
+//! Request methods. This is `src/method.rt` without its contracts, for cargo. `oracle/tests/twin.rs` compares the two.
+
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
+
+use crate::token::is_name;
 
 /// A request method.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -17,15 +21,8 @@ enum Inner {
     Trace,
     Connect,
     Patch,
+    Query,
     Other(Arc<str>),
-}
-
-/// The bytes that names of methods and headers are made of: RFC 9110's tokens.
-pub(crate) fn is_token(b: u8) -> bool {
-    matches!(b,
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
-        | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+'
-        | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
 }
 
 impl Method {
@@ -38,6 +35,7 @@ impl Method {
     pub const TRACE: Method = Method(Inner::Trace);
     pub const CONNECT: Method = Method(Inner::Connect);
     pub const PATCH: Method = Method(Inner::Patch);
+    pub const QUERY: Method = Method(Inner::Query);
 
     pub fn from_bytes(name: &[u8]) -> Result<Method, InvalidMethod> {
         let inner = match name {
@@ -50,8 +48,9 @@ impl Method {
             b"PATCH" => Inner::Patch,
             b"TRACE" => Inner::Trace,
             b"CONNECT" => Inner::Connect,
+            b"QUERY" => Inner::Query,
             other => {
-                if other.is_empty() || !other.iter().all(|b| is_token(*b)) {
+                if !is_name(other) {
                     return Err(InvalidMethod(()));
                 }
                 match std::str::from_utf8(other) {
@@ -74,6 +73,7 @@ impl Method {
             Inner::Trace => "TRACE",
             Inner::Connect => "CONNECT",
             Inner::Patch => "PATCH",
+            Inner::Query => "QUERY",
             Inner::Other(name) => name,
         }
     }
@@ -81,7 +81,7 @@ impl Method {
     pub fn is_safe(&self) -> bool {
         matches!(
             self.0,
-            Inner::Get | Inner::Head | Inner::Options | Inner::Trace
+            Inner::Get | Inner::Head | Inner::Options | Inner::Trace | Inner::Query
         )
     }
 

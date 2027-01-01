@@ -1,0 +1,189 @@
+-- How a body is read: RFC 9112, sections 6 and 7.1, with hyper's limits.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, ⊤, ◌≡◌, ◌⊎◌
+from Rattle.rattle_httpcore.types use
+    Content, ContentLf, Counted, Data, EndCr, EndLf, Extension, InChunks, NeedsMore, Open, Over, Size, SizeLf,
+    SpaceAfterSize, Start, Trailer, TrailerLf, Trailers, bytes-Bytes as Bytes, h1-decode-BodyError as BodyError,
+    h1-decode-Chunks as Chunks, h1-decode-Decoded as Decoded, h1-decode-Kind as Kind, h1-decode-State as State
+from Rattle.rattle_httpcore.types use h1-framing-Framing as Framing
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from Rattle.rattle_httpcore.specs.Bytes use bytes_of
+from Rattle.rattle_httpcore.specs.Text use is_blank
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use [], ◌++◌, ◌∷◌
+
+-- What comes of reading a body up to where the input ends.
+pub data Reading : Type 0 where
+  -- All of it: its content, the bytes of its trailers, and what comes after it.
+  Ended : (content trailers rest : List ℕ) → Reading
+  -- There has to be more, and reading goes on from there.
+  Paused : (content : List ℕ) (next : Kind) → Reading
+  -- It is malformed after this content.
+  Broken : (content : List ℕ) → Reading
+
+abbrev pub before : List ℕ → Reading → Reading
+before first (Ended content trailers rest) = Ended (first ++ content) trailers rest
+before first (Paused content next) = Paused (first ++ content) next
+before first (Broken content) = Broken (first ++ content)
+
+-- ---- One byte of a chunked body
+
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit byte =
+    cond (leb 48 byte && leb byte 57) (Some (byte - 48))
+      (cond (leb 97 byte && leb byte 102) (Some (byte - 97 + 10))
+        (cond (leb 65 byte && leb byte 70) (Some (byte - 65 + 10)) None))
+
+abbrev pub at : State → Chunks → Chunks
+at next it = record it { state = next }
+
+abbrev pub is_end_of : Chunks → Bool
+is_end_of it = elim it.state [ Over ↦ true | _ ↦ false ]
+
+-- There is more of the chunk. At its end comes a `\r`.
+abbrev pub in_content : Chunks → Bool
+in_content it = elim it.state [ Content ↦ ltb 0 it.left | _ ↦ false ]
+
+-- One more digit of a chunk's size, which has to stay below 2^64.
+abbrev pub with_digit : ℕ → Chunks → Option Chunks
+with_digit digit it =
+    cond (ltb (it.left * 16 + digit) 18446744073709551616)
+      (Some (record it { state = Size; left = it.left * 16 + digit })) None
+
+-- One more byte of the trailers, which have to stay below 16 KiB.
+abbrev pub with_byte : ℕ → Chunks → Option Chunks
+with_byte byte it =
+    cond (ltb (length it.trailers + 1) 16384) (Some (record it { trailers = it.trailers ++ [ byte ] })) None
+
+abbrev pub then_at : State → Option Chunks → Option Chunks
+then_at next None = None
+then_at next (Some it) = Some (at next it)
+
+-- After the size, blanks or an extension: the line ends, or an extension starts.
+abbrev pub size_ends : Chunks → ℕ → Option Chunks
+size_ends it byte =
+    cond (is_blank byte) (Some (at SpaceAfterSize it))
+      (cond (eqb byte 59) (Some (at Extension it)) (cond (eqb byte 13) (Some (at SizeLf it)) None))
+
+-- What one byte that is no content leads to, or None if it may not come there.
+abbrev pub step_at : State → Chunks → ℕ → Option Chunks
+step_at Start it byte = elim (hex_digit byte) [ Some digit ↦ with_digit digit it | None ↦ None ]
+step_at Size it byte = elim (hex_digit byte) [ Some digit ↦ with_digit digit it | None ↦ size_ends it byte ]
+step_at SpaceAfterSize it byte = size_ends it byte
+step_at Extension it byte =
+    cond (eqb byte 13) (Some (at SizeLf it))
+      (cond (eqb byte 10) None
+        (cond (ltb (it.extensions + 1) 16384) (Some (record it { extensions = it.extensions + 1 })) None))
+step_at SizeLf it byte = cond (eqb byte 10) (Some (at (cond (eqb it.left 0) EndCr Content) it)) None
+step_at Content it byte = cond (eqb byte 13) (Some (at ContentLf it)) None
+step_at ContentLf it byte = cond (eqb byte 10) (Some (at Start it)) None
+step_at Trailer it byte =
+    cond (eqb byte 10) None (cond (eqb byte 13) (then_at TrailerLf (with_byte byte it)) (with_byte byte it))
+step_at TrailerLf it byte =
+    cond (eqb byte 10 && ltb it.trailer_count 100)
+      (then_at EndCr (with_byte byte (record it { trailer_count = it.trailer_count + 1 }))) None
+step_at EndCr it byte =
+    cond (eqb byte 10) None
+      (cond (eqb byte 13)
+        (cond (eqb (length it.trailers) 0) (Some (at EndLf it)) (then_at EndLf (with_byte byte it)))
+        (then_at Trailer (with_byte byte it)))
+step_at EndLf it byte =
+    cond (eqb byte 10)
+      (cond (eqb (length it.trailers) 0) (Some (at Over it)) (then_at Over (with_byte byte it))) None
+step_at Over it byte = Some it
+
+abbrev pub step : Chunks → ℕ → Option Chunks
+step it byte = step_at it.state it byte
+
+abbrev pub Goes : (old : Chunks) → ℕ → (new : Chunks) → Result ⊤ BodyError → Type 0
+Goes old byte new (Ok _) = step old byte ≡ Some new
+Goes old byte new (Err _) = step old byte ≡ None
+
+abbrev pub AddsDigit : ℕ → (old new : Chunks) → Result ⊤ BodyError → Type 0
+AddsDigit digit old new (Ok _) = with_digit digit old ≡ Some new
+AddsDigit digit old new (Err _) = with_digit digit old ≡ None
+
+abbrev pub AddsByte : ℕ → (old new : Chunks) → Result ⊤ BodyError → Type 0
+AddsByte byte old new (Ok _) = with_byte byte old ≡ Some new
+AddsByte byte old new (Err _) = with_byte byte old ≡ None
+
+-- ---- The whole body
+
+abbrev pub chunks : Chunks → List ℕ → Reading
+chunks it [] = cond (is_end_of it) (Ended [] it.trailers []) (Paused [] (InChunks it))
+chunks it (byte ∷ rest) =
+    cond (is_end_of it) (Ended [] it.trailers (byte ∷ rest))
+      (cond (in_content it) (before [ byte ] (chunks (record it { left = it.left - 1 }) rest))
+        (elim (step it byte) [ Some next ↦ chunks next rest | None ↦ Broken [] ]))
+
+-- The one reading of `input` as a body, or as what is left of one.
+abbrev pub reads : Kind → List ℕ → Reading
+reads (Counted count) input =
+    cond (leb count (length input)) (Ended (take count input) [] (drop count input))
+      (Paused input (Counted (count - length input)))
+reads (InChunks it) input = chunks it input
+reads (Open true) input = Ended [] [] input
+reads (Open false) input = Paused input (Open false)
+
+abbrev pub starts : Framing → Kind
+starts (Framing.Length count) = Counted count
+starts Framing.Chunked =
+    InChunks (record { state = Start; left = 0; extensions = 0; trailers = []; trailer_count = 0 })
+starts Framing.UntilClose = Open false
+
+abbrev pub is_over : Kind → Bool
+is_over (Counted count) = eqb count 0
+is_over (InChunks it) = is_end_of it
+is_over (Open ended) = ended
+
+-- `decode`: a piece of the one reading, and the rest of it is that of what is left.
+abbrev pub Decodes : (old new : Kind) → (input rest : List ℕ) → (is_closed : Bool) → Result Decoded BodyError → Type 0
+Decodes old new input rest is_closed (Ok (Data piece)) =
+    (0 < length (bytes_of piece)) × (reads old input ≡ before (bytes_of piece) (reads new rest))
+Decodes old new input rest is_closed (Ok (Trailers fields)) =
+    (raw : List ℕ) × (0 < length raw) × (reads old input ≡ Ended [] raw rest) × (is_over new ≡ true)
+Decodes old new input rest is_closed (Ok Decoded.End) =
+    (is_over new ≡ true)
+    × ((reads old input ≡ Ended [] [] rest)
+      ⊎ ((is_closed ≡ true) × (rest ≡ []) × (reads old input ≡ Paused [] (Open false))))
+Decodes old new input rest is_closed (Ok NeedsMore) =
+    (is_closed ≡ false) × (rest ≡ []) × (reads old input ≡ Paused [] new)
+Decodes old new input rest is_closed (Err _) =
+    (reads old input ≡ Broken [])
+    ⊎ ((is_closed ≡ true) × (next : Kind) × (reads old input ≡ Paused [] next))
+    ⊎ ((raw left_over : List ℕ) × (0 < length raw) × (reads old input ≡ Ended [] raw left_over))
+
+abbrev pub IsTrailers : Result Decoded BodyError → Type 0
+IsTrailers (Ok (Trailers _)) = ⊤
+IsTrailers (Ok (Data _)) = ⊥
+IsTrailers (Ok Decoded.End) = ⊥
+IsTrailers (Ok NeedsMore) = ⊥
+IsTrailers (Err _) = ⊤
+
+abbrev pub Finishes : (old new : Chunks) → Result Decoded BodyError → Type 0
+Finishes old new result = (new ≡ record old { trailers = [] }) × IsTrailers result
+
+-- ---- Writing chunks
+
+-- The number that these digits go on to.
+abbrev pub size_from : (so_far : ℕ) → List ℕ → Option ℕ
+size_from so_far [] = Some so_far
+size_from so_far (byte ∷ rest) = elim (hex_digit byte) [ Some digit ↦ size_from (so_far * 16 + digit) rest | None ↦ None ]
+
+-- One hexadecimal digit or more, which say the size.
+abbrev pub IsSize : List ℕ → ℕ → Type 0
+IsSize digits size = (0 < length digits) × (size_from 0 digits ≡ Some size)
+
+abbrev pub AddsSize : ℕ → (old new : List ℕ) → Type 0
+AddsSize size old new = (digits : List ℕ) × IsSize digits size × (new ≡ old ++ digits)
+
+abbrev pub chunk_with : (digits content : List ℕ) → List ℕ
+chunk_with digits content = digits ++ (13 ∷ (10 ∷ (content ++ [ 13, 10 ])))
+
+abbrev pub AddsChunk : (content : List ℕ) → (old new : List ℕ) → Type 0
+AddsChunk content old new = (digits : List ℕ) × IsSize digits (length content) × (new ≡ old ++ chunk_with digits content)
+
+-- "0\r\n\r\n"
+abbrev pub end_of_chunks : List ℕ
+end_of_chunks = [ 48, 13, 10, 13, 10 ]

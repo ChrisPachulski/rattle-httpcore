@@ -1,0 +1,23 @@
+-- A text or a message is the list of its bytes.
+from Prim.Native.Nat use ℕ, ◌-◌
+from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌
+from Rattle.rattle_httpcore.types use Shared, Static, bytes-Bytes as Bytes, bytes-Repr as Repr, h1-buffer-ReadBuffer as ReadBuffer
+from native.List use drop, take
+from std.List use [], ◌∷◌
+
+-- The bytes that it stands for, wherever they are.
+abbrev pub held : Repr → List ℕ
+held (Static bytes) = bytes.now
+held (Shared bytes start end) = take (end - start) (drop start bytes)
+
+abbrev pub bytes_of : Bytes → List ℕ
+bytes_of it = held it.field-0
+
+-- What came in and wasn't used yet.
+abbrev pub unread : ReadBuffer → List ℕ
+unread it = drop it.start it.data
+
+-- One byte came off, if there was one.
+abbrev pub Nexts : (old new : List ℕ) → Option ℕ → Type 0
+Nexts old new (Some byte) = old ≡ byte ∷ new
+Nexts old new None = (old ≡ []) × (new ≡ [])

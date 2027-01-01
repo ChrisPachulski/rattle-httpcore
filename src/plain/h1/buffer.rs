@@ -1,3 +1,5 @@
+//! What came in. This is `src/h1/buffer.rt` without its contracts, for cargo. `oracle/tests/twin.rs` compares the two.
+
 use crate::bytes::Bytes;
 
 /// Bytes that came in and weren't used yet.
@@ -67,7 +69,7 @@ impl ReadBuffer {
     /// Takes up to `limit` bytes off, without a copy if that is all.
     pub fn take(&mut self, limit: usize) -> Bytes {
         if self.start == 0 && self.data.len() <= limit {
-            return Bytes::from(std::mem::take(&mut self.data));
+            return Bytes::from_vec(std::mem::take(&mut self.data));
         }
         let count = self.len().min(limit);
         let taken = Bytes::copy_from_slice(&self.as_slice()[..count]);
@@ -76,7 +78,11 @@ impl ReadBuffer {
     }
 
     pub(super) fn next(&mut self) -> Option<u8> {
-        let byte = *self.as_slice().first()?;
+        let rest = self.as_slice();
+        if rest.is_empty() {
+            return None;
+        }
+        let byte = rest[0];
         self.consume(1);
         Some(byte)
     }

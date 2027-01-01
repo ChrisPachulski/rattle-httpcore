@@ -1,0 +1,161 @@
+-- A body has one reading, wherever its input is cut.
+--
+-- `decode` gives a piece of `reads` and leaves the rest (`Decodes` in `specs/Body.antt`). By `cuts` it doesn't matter
+-- how much of the input was there: reading the first part and going on with the second gives what reading both gives.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌
+from Rattle.rattle_httpcore.specs use Broken, Ended, Paused, Reading, before, chunks, in_content, is_end_of, is_over, reads, step
+from Rattle.rattle_httpcore.types use Counted, InChunks, Open, h1-decode-Chunks as Chunks, h1-decode-Kind as Kind
+from native.List use drop, length, length-append, take
+from native.Nat use sub-zero
+from std.Bool use Bool, false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Goes on with more input after a reading.
+abbrev pub go_on : Reading → List ℕ → Reading
+go_on (Ended content trailers rest) more = Ended content trailers (rest ++ more)
+go_on (Paused content next) more = before content (reads next more)
+go_on (Broken content) _ = Broken content
+
+joined : (one two three : List ℕ) → (one ++ two) ++ three ≡ one ++ (two ++ three)
+joined [] two three = refl
+joined (x ∷ one) two three = ap (x ∷◌) (joined one two three)
+
+before_none : (it : Reading) → before [] it ≡ it
+before_none (Ended content trailers rest) = refl
+before_none (Paused content next) = refl
+before_none (Broken content) = refl
+
+before_twice : (one two : List ℕ) (it : Reading) → before (one ++ two) it ≡ before one (before two it)
+before_twice one two (Ended content trailers rest) = ap (λ all. Ended all trailers rest) (joined one two content)
+before_twice one two (Paused content next) = ap (λ all. Paused all next) (joined one two content)
+before_twice one two (Broken content) = ap Broken (joined one two content)
+
+go_on_before : (first : List ℕ) (it : Reading) (more : List ℕ) → go_on (before first it) more ≡ before first (go_on it more)
+go_on_before first (Ended content trailers rest) more = refl
+go_on_before first (Paused content next) more = before_twice first content (reads next more)
+go_on_before first (Broken content) more = refl
+
+chunks_over : (it : Chunks) (input : List ℕ) → is_end_of it ≡ true → chunks it input ≡ Ended [] it.trailers input
+chunks_over it [] is = grind only is
+chunks_over it (byte ∷ rest) is = grind only is
+
+chunk_cuts : (it : Chunks) (one two : List ℕ) → chunks it (one ++ two) ≡ go_on (chunks it one) two
+chunk_cuts it [] two = by_end (is_end_of it) refl
+  where
+    by_end : (ends : Bool) → is_end_of it ≡ ends → chunks it two ≡ go_on (chunks it []) two
+    by_end true is = chunks_over it two is ∙ sym (ap (λ all. go_on all two) (chunks_over it [] is))
+    by_end false is = sym (before_none (chunks it two)) ∙ sym (ap (λ all. go_on all two) (waits is))
+      where
+        waits : is_end_of it ≡ false → chunks it [] ≡ Paused [] (InChunks it)
+        waits is = grind only is
+chunk_cuts it (byte ∷ one) two = by_end (λ next. chunk_cuts next one two) (is_end_of it) (in_content it) (step it byte) refl refl refl
+  where
+    by_end : (again : (next : Chunks) → chunks next (one ++ two) ≡ go_on (chunks next one) two)
+        → (ends content : Bool) (next : Option Chunks)
+        → is_end_of it ≡ ends
+        → in_content it ≡ content
+        → step it byte ≡ next
+        → chunks it (byte ∷ (one ++ two)) ≡ go_on (chunks it (byte ∷ one)) two
+    by_end again true _ _ is _ _ =
+        chunks_over it (byte ∷ (one ++ two)) is ∙ sym (ap (λ all. go_on all two) (chunks_over it (byte ∷ one) is))
+    by_end again false true _ ends is _ =
+        let less = record it { left = it.left - 1 } in
+        inside (one ++ two) ends is
+          ∙ ap (before [ byte ]) (again less)
+          ∙ sym (go_on_before [ byte ] (chunks less one) two)
+          ∙ sym (ap (λ all. go_on all two) (inside one ends is))
+      where
+        inside : (rest : List ℕ) → is_end_of it ≡ false → in_content it ≡ true
+            → chunks it (byte ∷ rest) ≡ before [ byte ] (chunks (record it { left = it.left - 1 }) rest)
+        inside rest ends is = grind only (ends, is)
+    by_end again false false (Some next) ends content is =
+        goes (one ++ two) ends content is ∙ again next
+          ∙ sym (ap (λ all. go_on all two) (goes one ends content is))
+      where
+        goes : (rest : List ℕ) → is_end_of it ≡ false → in_content it ≡ false → step it byte ≡ Some next
+            → chunks it (byte ∷ rest) ≡ chunks next rest
+        goes rest ends content is = grind only (ends, content, is)
+    by_end again false false None ends content is =
+        breaks (one ++ two) ends content is ∙ sym (ap (λ all. go_on all two) (breaks one ends content is))
+      where
+        breaks : (rest : List ℕ) → is_end_of it ≡ false → in_content it ≡ false → step it byte ≡ None
+            → chunks it (byte ∷ rest) ≡ Broken []
+        breaks rest ends content is = grind only (ends, content, is)
+
+or_less : (n m : ℕ) → (n ≤ m) ⊎ (m < n)
+or_less n m = omega
+
+ends : (left : ℕ) (input : List ℕ) → left ≤ length input
+    → reads (Counted left) input ≡ Ended (take left input) [] (drop left input)
+ends left input fits = grind (fits)
+
+pauses : (left : ℕ) (input : List ℕ) → length input < left
+    → reads (Counted left) input ≡ Paused input (Counted (left - length input))
+pauses left input fits = grind (fits)
+
+less_both : (n m : ℕ) → n - m ≡ suc n - suc m
+less_both n m = omega
+
+take_in : (count : ℕ) (one two : List ℕ) → count ≤ length one → take count (one ++ two) ≡ take count one
+take_in zero one two fits = refl
+take_in (suc count) [] two fits = absurd (omega only fits)
+take_in (suc count) (x ∷ one) two fits = ap (x ∷◌) (take_in count one two (omega only fits))
+
+drop_in : (count : ℕ) (one two : List ℕ) → count ≤ length one → drop count (one ++ two) ≡ drop count one ++ two
+drop_in zero one two fits = refl
+drop_in (suc count) [] two fits = absurd (omega only fits)
+drop_in (suc count) (x ∷ one) two fits = drop_in count one two (omega only fits)
+
+take_past : (count : ℕ) (one two : List ℕ) → length one ≤ count → take count (one ++ two) ≡ one ++ take (count - length one) two
+take_past count [] two fits = ap (λ n. take n two) (sym (sub-zero count))
+take_past zero (x ∷ one) two fits = absurd (omega only fits)
+take_past (suc count) (x ∷ one) two fits =
+    ap (x ∷◌) (take_past count one two (omega only fits) ∙ ap (λ n. one ++ take n two) (less_both count (length one)))
+
+drop_past : (count : ℕ) (one two : List ℕ) → length one ≤ count → drop count (one ++ two) ≡ drop (count - length one) two
+drop_past count [] two fits = ap (λ n. drop n two) (sym (sub-zero count))
+drop_past zero (x ∷ one) two fits = absurd (omega only fits)
+drop_past (suc count) (x ∷ one) two fits =
+    drop_past count one two (omega only fits) ∙ ap (λ n. drop n two) (less_both count (length one))
+
+count_cuts : (count : ℕ) (one two : List ℕ) → reads (Counted count) (one ++ two) ≡ go_on (reads (Counted count) one) two
+count_cuts count one two = elim (or_less count (length one)) [
+    | inl enough ↦
+        ends count (one ++ two) (omega only (enough, length-append one two))
+          ∙ ap (λ content. Ended content [] (drop count (one ++ two))) (take_in count one two enough)
+          ∙ ap (Ended (take count one) []) (drop_in count one two enough)
+          ∙ sym (ap (λ all. go_on all two) (ends count one enough))
+    | inr less ↦
+        later (or_less (count - length one) (length two)) less ∙ sym (ap (λ all. go_on all two) (pauses count one less))
+  ]
+  where
+    later : ((count - length one) ≤ length two) ⊎ (length two < (count - length one))
+        → length one < count
+        → reads (Counted count) (one ++ two) ≡ before one (reads (Counted (count - length one)) two)
+    later (inl enough) less =
+        ends count (one ++ two) (omega only (enough, less, length-append one two))
+          ∙ ap (λ content. Ended content [] (drop count (one ++ two))) (take_past count one two (omega only less))
+          ∙ ap (Ended (one ++ take (count - length one) two) []) (drop_past count one two (omega only less))
+          ∙ sym (ap (before one) (ends (count - length one) two enough))
+    later (inr short) less =
+        pauses count (one ++ two) (omega only (short, less, length-append one two))
+          ∙ ap (λ left. Paused (one ++ two) (Counted left)) (omega only (length-append one two))
+          ∙ sym (ap (before one) (pauses (count - length one) two short))
+
+pub cuts : (kind : Kind) (one two : List ℕ) → reads kind (one ++ two) ≡ go_on (reads kind one) two
+cuts (Counted count) one two = count_cuts count one two
+cuts (InChunks it) one two = chunk_cuts it one two
+cuts (Open true) one two = refl
+cuts (Open false) one two = refl
+
+-- At its end nothing more is taken: all that is left comes after the body.
+pub nothing_more : (kind : Kind) (input : List ℕ)
+    → is_over kind ≡ true
+    → (trailers : List ℕ) × (reads kind input ≡ Ended [] trailers input)
+nothing_more (Counted count) input is = ([], grind (is))
+nothing_more (InChunks it) input is = (it.trailers, chunks_over it input is)
+nothing_more (Open true) input is = ([], refl)
+nothing_more (Open false) input is = absurd (grind only is)

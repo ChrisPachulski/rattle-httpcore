@@ -1,0 +1,129 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_httpcore.crate.given use
+    h1-decode-impl-Chunks-decode-given, h1-framing-contains_option-given, h1-framing-cut-given, h1-framing-ends_chunked-given,
+    h1-framing-impl-AnswerFields-read-given, h1-framing-impl-RequestFields-read-given, h1-framing-is_same-given,
+    h1-framing-is_text-given, h1-framing-line_agrees-given, h1-framing-parse_length-given, h1-framing-trim-given,
+    h1-framing-trim_end-given, h1-head-agree-given, h1-head-fields-given, h1-head-skip_lines-given, h1-head-span-given,
+    header-value-check-given, header-value-check_text-given, token-is_name-given
+from Rattle.rattle_httpcore.crate.proofs.Lines use onto_many
+from Rattle.rattle_httpcore.crate.proofs.Words use onto_all
+from Rattle.rattle_httpcore.specs use
+    after_in, agree, all_agree, and_then, any, chunks, every, field_of, fields, first_in, is_in, is_token, is_value_byte, is_visible, last_or, no_answer_fields, no_fields, number,
+    number_from, parts, same, skip_lines, take_answer_fields, take_fields, trim, trim_end, trim_start, unread
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some, ◌≡◌
+from native.List use drop, length, take
+from std.Bool use false
+from std.List use [], map, ◌++◌
+
+-- What is left is read as the whole was.
+abbrev pub h1-decode-impl-Chunks-decode {𝓁} : h1-decode-impl-Chunks-decode-given {𝓁, _}
+h1-decode-impl-Chunks-decode = record {
+  loop-self = λ it. chunks it.args.self.old (unread it.args.buffer.old) ≡ chunks it.self.old (unread it.buffer.old);
+}
+
+-- ---- Framing
+
+abbrev pub h1-framing-impl-RequestFields-read {𝓁} : h1-framing-impl-RequestFields-read-given {𝓁, _}
+h1-framing-impl-RequestFields-read = record {
+  loop-rest = λ it.
+      take_fields it.args.is_http_11 no_fields (map field_of it.args.fields.now)
+      ≡ take_fields it.args.is_http_11 it.all (map field_of it.rest.now);
+}
+
+abbrev pub h1-framing-impl-AnswerFields-read {𝓁} : h1-framing-impl-AnswerFields-read-given {𝓁, _}
+h1-framing-impl-AnswerFields-read = record {
+  loop-rest = λ it.
+      take_answer_fields no_answer_fields (map field_of it.args.fields.now)
+      ≡ take_answer_fields it.all (map field_of it.rest.now);
+}
+
+abbrev pub h1-framing-parse_length {𝓁} : h1-framing-parse_length-given {𝓁, _}
+h1-framing-parse_length = record {
+  loop-rest = λ it. number it.args.digits.now ≡ number_from it.length it.rest.now;
+}
+
+abbrev pub h1-framing-line_agrees {𝓁} : h1-framing-line_agrees-given {𝓁, _}
+h1-framing-line_agrees = record {
+  loop-left = λ it.
+      all_agree it.args.known (parts it.args.value.now)
+      ≡ elim it.left [ Some rest ↦ all_agree it.known (parts rest.now) | None ↦ it.known ];
+}
+
+abbrev pub h1-framing-contains_option {𝓁} : h1-framing-contains_option-given {𝓁, _}
+h1-framing-contains_option = record {
+  loop-left = λ it.
+      any (λ part. same it.args.option.now (trim part)) (parts it.args.value.now)
+      ≡ elim it.left [ Some rest ↦ any (λ part. same it.args.option.now (trim part)) (parts rest.now) | None ↦ false ];
+}
+
+abbrev pub h1-framing-ends_chunked {𝓁} : h1-framing-ends_chunked-given {𝓁, _}
+h1-framing-ends_chunked = record {
+  loop-left = λ it.
+      last_or [] (parts it.args.value.now)
+      ≡ elim it.left [ Some rest ↦ last_or [] (parts rest.now) | None ↦ it.last.now ];
+}
+
+abbrev pub h1-framing-cut {𝓁} : h1-framing-cut-given {𝓁, _}
+h1-framing-cut = record {
+  loop-at = λ it.
+      (it.at ≤ length it.args.text.now)
+      × (parts it.args.text.now ≡ onto_all (take it.at it.args.text.now) (parts (drop it.at it.args.text.now)));
+}
+
+abbrev pub h1-framing-is_text {𝓁} : h1-framing-is_text-given {𝓁, _}
+h1-framing-is_text = record { loop-rest = λ it. every is_visible it.args.value.now ≡ every is_visible it.rest.now }
+
+abbrev pub h1-framing-is_same {𝓁} : h1-framing-is_same-given {𝓁, _}
+h1-framing-is_same = record {
+  loop-word = λ it.
+      (same it.args.word.now it.args.text.now ≡ same it.word.now it.text.now)
+      × (length it.word.now ≡ length it.text.now);
+}
+
+abbrev pub h1-framing-trim {𝓁} : h1-framing-trim-given {𝓁, _}
+h1-framing-trim = record { loop-rest = λ it. trim_start it.args.text.now ≡ trim_start it.rest.now }
+
+abbrev pub h1-framing-trim_end {𝓁} : h1-framing-trim_end-given {𝓁, _}
+h1-framing-trim_end = record {
+  loop-end = λ it.
+      (it.end ≤ length it.args.text.now) × (trim_end it.args.text.now ≡ trim_end (take it.end it.args.text.now));
+}
+
+-- ---- Header values
+
+abbrev pub header-value-check {𝓁} : header-value-check-given {𝓁, _}
+header-value-check = record { loop-rest = λ it. every is_value_byte it.args.value.now ≡ every is_value_byte it.rest.now }
+
+abbrev pub header-value-check_text {𝓁} : header-value-check_text-given {𝓁, _}
+header-value-check_text = record { loop-rest = λ it. every is_visible it.args.value.now ≡ every is_visible it.rest.now }
+
+abbrev pub token-is_name {𝓁} : token-is_name-given {𝓁, _}
+token-is_name = record { loop-rest = λ it. every is_token it.args.text.now ≡ every is_token it.rest.now }
+
+-- ---- Heads
+
+abbrev pub h1-head-span {𝓁} : h1-head-span-given {𝓁, _}
+h1-head-span = record {
+  loop-at = λ it.
+      (it.at ≤ length it.args.text.now)
+      × (first_in (is_in it.args.class) it.args.text.now
+        ≡ take it.at it.args.text.now ++ first_in (is_in it.args.class) (drop it.at it.args.text.now))
+      × (after_in (is_in it.args.class) it.args.text.now ≡ after_in (is_in it.args.class) (drop it.at it.args.text.now));
+}
+
+abbrev pub h1-head-skip_lines {𝓁} : h1-head-skip_lines-given {𝓁, _}
+h1-head-skip_lines = record { loop-rest = λ it. skip_lines it.args.text.now ≡ skip_lines it.rest.now }
+
+abbrev pub h1-head-agree {𝓁} : h1-head-agree-given {𝓁, _}
+h1-head-agree = record { loop-one = λ it. agree it.args.one.now it.args.two.now ≡ agree it.one.now it.two.now }
+
+abbrev pub h1-head-fields {𝓁} : h1-head-fields-given {𝓁, _}
+h1-head-fields = record {
+  loop-rest = λ it.
+      (length it.all ≤ it.args.most)
+      × (fields it.args.most it.args.text.now
+        ≡ and_then (fields (it.args.most - length it.all) it.rest.now) (onto_many (map field_of it.all)));
+}

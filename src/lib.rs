@@ -4,11 +4,15 @@
 //! - The types at the root ([`Request`], [`Response`], [`HeaderMap`], [`Uri`], ...) have the names,
 //!   signatures and accept/reject decisions of `http` 1.4.
 //! - [`body`] has the `Body` trait and the bodies and combinators over it.
-//! - [`h1`] reads and writes HTTP/1.1 messages in byte buffers, as hyper 1.10 does. It never touches
+//! - [`h1`] reads and writes HTTP/1.1 messages in byte buffers, as hyper 1.13 does. It never touches
 //!   a socket, so a server and a client can both be built on it, on any runtime.
 //! - [`date`] formats and parses the dates in headers.
 
 pub mod body;
+#[cfg(all(target_os = "linux", target_env = ""))]
+mod bytes;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/bytes.rs"]
 mod bytes;
 mod convert;
 pub mod date;
@@ -16,11 +20,20 @@ mod error;
 mod extensions;
 pub mod h1;
 pub mod header;
+#[cfg(all(target_os = "linux", target_env = ""))]
+pub mod method;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/method.rs"]
 pub mod method;
 pub mod request;
 pub mod response;
 pub mod status;
 mod text;
+#[cfg(all(target_os = "linux", target_env = ""))]
+mod token;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/token.rs"]
+mod token;
 pub mod uri;
 mod version;
 

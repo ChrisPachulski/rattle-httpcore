@@ -1,0 +1,64 @@
+-- What `src/h1/chunk.rt` needs.
+from RattleGenerated.Prelude use ThisTarget
+
+mod Chunk ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_httpcore.crate.needs use h1-chunk-write_chunk-returns-goal, h1-chunk-write_size-returns-goal
+from Rattle.rattle_httpcore.crate.proofs.Written use size_and_digit
+from Rattle.rattle_httpcore.specs use IsSize, hex_digit
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from RattleGenerated.Prelude use List, Some, ◌≡◌
+from native.List use length, length-append
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+joined : (one two three : List ℕ) → (one ++ two) ++ three ≡ one ++ (two ++ three)
+joined [] two three = refl
+joined (x ∷ one) two three = ap (x ∷◌) (joined one two three)
+
+laid_out : (start content : List ℕ)
+    → ((((start ++ [ 13 ]) ++ [ 10 ]) ++ content) ++ [ 13 ]) ++ [ 10 ] ≡ start ++ (13 ∷ (10 ∷ (content ++ [ 13, 10 ])))
+laid_out [] content = ap (λ rest. 13 ∷ (10 ∷ rest)) (joined content [ 13 ] [ 10 ])
+laid_out (byte ∷ start) content = ap (byte ∷◌) (laid_out start content)
+
+pub h1-chunk-write_chunk-returns {𝓁} : h1-chunk-write_chunk-returns-goal {𝓁}
+h1-chunk-write_chunk-returns known =
+    let content = known.args.content.now in
+    let (digits, is, new) = known.write_size.ensures.value in
+    (digits, subst (IsSize digits) known.len.ensures.value is,
+      known.push-4.ensures.value
+        ∙ ap (λ it. it ++ [ 10 ]) (known.push-3.ensures.value
+          ∙ ap (λ it. it ++ [ 13 ]) (equal_appends known.extend_from_slice.ensures.value
+            ∙ ap (λ it. it ++ content) (known.push-2.ensures.value
+              ∙ ap (λ it. it ++ [ 10 ]) (known.push.ensures.value ∙ ap (λ it. it ++ [ 13 ]) new))))
+        ∙ laid_out (known.args.out.old ++ digits) content
+        ∙ joined known.args.out.old digits (13 ∷ (10 ∷ (content ++ [ 13, 10 ]))))
+
+pub h1-chunk-write_size-returns {𝓁} : h1-chunk-write_size-returns-goal {𝓁}
+h1-chunk-write_size-returns known =
+    let size = known.args.size in
+    let byte = known.digit_of.result in
+    let old = known.args.out.old in
+    let digit : hex_digit byte ≡ Some (size % 16) =
+        known.digit_of.ensures.value ∙ ap Some (within size) in
+    elim known.if-size-ge16.branch [
+      | inl way ↦
+          let (digits, is, new) = way.write_size.ensures.value in
+          (digits ++ [ byte ],
+            (grind only (length-append digits [ byte ]),
+              size_and_digit digits 0 (size / 16) byte (size % 16) is.1 digit ∙ ap Some (whole size)),
+            known.push.ensures.value ∙ ap (λ before. before ++ [ byte ]) (way.out-is ∙ new) ∙ joined old digits [ byte ])
+      | inr way ↦
+          ([ byte ], (omega, size_and_digit [] 0 0 byte (size % 16) refl digit ∙ ap Some (small size way.if-size-ge16.is)),
+            known.push.ensures.value ∙ ap (λ before. before ++ [ byte ]) way.out-is) ]
+  where
+    within : (size : ℕ) → (size % 16) % 256 ≡ size % 16
+    within size = omega
+
+    whole : (size : ℕ) → size / 16 * 16 + size % 16 ≡ size
+    whole size = omega
+
+    small : (size : ℕ) → size < 16 → 0 * 16 + size % 16 ≡ size
+    small size less = omega

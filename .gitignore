@@ -4,3 +4,4 @@ target/
 MODULE.bazel.lock
 .DS_Store
 /bench/Cargo.lock
+/bench/original/Cargo.lock

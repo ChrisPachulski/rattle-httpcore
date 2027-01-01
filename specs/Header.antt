@@ -1,0 +1,41 @@
+-- Header names and values.
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Err, List, Ok, Result, ⊤, ◌≡◌
+from Rattle.rattle_httpcore.specs.Bytes use bytes_of
+from Rattle.rattle_httpcore.specs.Text use every
+from Rattle.rattle_httpcore.types use
+    header-value-HeaderValue as HeaderValue, header-value-InvalidHeaderValue as InvalidHeaderValue
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+
+-- Anything but control characters. A tab is allowed, and so is any byte above ASCII.
+abbrev pub is_value_byte : ℕ → Bool
+is_value_byte byte = (leb 32 byte && not (eqb byte 127)) || eqb byte 9
+
+-- RFC 9110's tokens: letters, digits and !#$%&'*+-.^_`|~
+abbrev pub is_token : ℕ → Bool
+is_token byte =
+    (leb 97 byte && leb byte 122) || (leb 65 byte && leb byte 90) || (leb 48 byte && leb byte 57) || eqb byte 33
+    || (leb 35 byte && leb byte 39) || eqb byte 42 || eqb byte 43 || eqb byte 45 || eqb byte 46 || (leb 94 byte && leb byte 96)
+    || eqb byte 124 || eqb byte 126
+
+abbrev pub is_name : List ℕ → Bool
+is_name text = ltb 0 (length text) && every is_token text
+
+-- What `HeaderName::from_bytes` takes.
+abbrev pub is_header_name : List ℕ → Bool
+is_header_name text = is_name text && leb (length text) 65535
+
+abbrev pub is_ok : {A E : Type 0} → Result A E → Bool
+is_ok (Ok _) = true
+is_ok (Err _) = false
+
+abbrev pub passes : Result ⊤ InvalidHeaderValue → Bool
+passes (Ok _) = true
+passes (Err _) = false
+
+-- A value is made of these bytes if they fit, and only then.
+abbrev pub HasBytes : List ℕ → (fits : Bool) → Result HeaderValue InvalidHeaderValue → Type 0
+HasBytes bytes fits (Ok value) = (fits ≡ true) × (bytes_of value.bytes ≡ bytes)
+HasBytes bytes fits (Err _) = fits ≡ false

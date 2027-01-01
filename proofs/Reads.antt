@@ -1,0 +1,175 @@
+-- What the loops and calls in `src/h1/decode.rt` need.
+from RattleGenerated.Prelude use ThisTarget
+
+mod Reads ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_httpcore.crate.needs use
+    h1-decode-impl-Chunks-decode-returns-then-is_in_content-goal, h1-decode-impl-Decoder-decode-returns-goal,
+    h1-decode-impl-Decoder-decode-returns-then-not-is_empty-goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌
+from Rattle.rattle_httpcore.specs use Broken, Decodes, Ended, Paused, Reading, before, chunks, in_content, reads, unread
+from Rattle.rattle_httpcore.types use Content, Counted, InChunks, Open, h1-decode-Chunks as Chunks, h1-decode-State as State
+from native.List use drop, drop_of_length-le, length, lengths, take, take_of_length-le, drop-drop, take-add, take-append-drop
+from native.Nat use sub-zero
+from std.Bool use Bool, false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub before_none : (it : Reading) → before [] it ≡ it
+before_none (Ended content trailers rest) = refl
+before_none (Paused content next) = refl
+before_none (Broken content) = refl
+
+joined : (one two three : List ℕ) → one ++ (two ++ three) ≡ (one ++ two) ++ three
+joined [] two three = refl
+joined (x ∷ one) two three = ap (x ∷◌) (joined one two three)
+
+pub before_twice : (one two : List ℕ) (it : Reading) → before one (before two it) ≡ before (one ++ two) it
+before_twice one two (Ended content trailers rest) = ap (λ all. Ended all trailers rest) (joined one two content)
+before_twice one two (Paused content next) = ap (λ all. Paused all next) (joined one two content)
+before_twice one two (Broken content) = ap Broken (joined one two content)
+
+abbrev pub inside : (left extensions : ℕ) (trailers : List ℕ) (count : ℕ) → Chunks
+inside left extensions trailers count =
+    record { state = Content; left = left; extensions = extensions; trailers = trailers; trailer_count = count }
+
+less_none : (left extensions : ℕ) (trailers : List ℕ) (count : ℕ) (input : List ℕ)
+    → before [] (chunks (inside left extensions trailers count) input)
+      ≡ before [] (chunks (inside (left - 0) extensions trailers count) input)
+less_none left extensions trailers count input =
+    ap (λ less. before [] (chunks (inside less extensions trailers count) input)) (sym (sub-zero left))
+
+one_less : (n : ℕ) → suc n - 1 ≡ n
+one_less n = omega
+
+first_of : (left extensions : ℕ) (trailers : List ℕ) (count byte : ℕ) (rest : List ℕ)
+    → chunks (inside (suc left) extensions trailers count) (byte ∷ rest)
+      ≡ before [ byte ] (chunks (inside left extensions trailers count) rest)
+first_of left extensions trailers count byte rest = grind (one_less left)
+
+-- A block of content is read as its bytes are, one by one.
+pub block : (n left extensions : ℕ) (trailers : List ℕ) (count : ℕ) (input : List ℕ)
+    → n ≤ left
+    → chunks (inside left extensions trailers count) input
+      ≡ before (take n input) (chunks (inside (left - length (take n input)) extensions trailers count) (drop n input))
+block zero left extensions trailers count input fits =
+    sym (before_none (chunks (inside left extensions trailers count) input)) ∙ less_none left extensions trailers count input
+block (suc n) left extensions trailers count [] fits =
+    sym (before_none (chunks (inside left extensions trailers count) [])) ∙ less_none left extensions trailers count []
+block (suc n) zero extensions trailers count (byte ∷ rest) fits = absurd omega
+block (suc n) (suc left) extensions trailers count (byte ∷ rest) fits =
+    first_of left extensions trailers count byte rest
+      ∙ ap (before [ byte ]) (block n left extensions trailers count rest omega)
+      ∙ before_twice [ byte ] (take n rest) (chunks (inside (left - length (take n rest)) extensions trailers count) (drop n rest))
+      ∙ ap (λ less. before (byte ∷ take n rest) (chunks (inside less extensions trailers count) (drop n rest)))
+          (one_less_both left (length (take n rest)))
+  where
+    one_less_both : (n m : ℕ) → n - m ≡ suc n - suc m
+    one_less_both n m = omega
+
+or_less : (n m : ℕ) → (n ≤ m) ⊎ (m < n)
+or_less n m = omega
+
+ends : (left : ℕ) (input : List ℕ) → left ≤ length input
+    → reads (Counted left) input ≡ Ended (take left input) [] (drop left input)
+ends left input fits = grind (fits)
+
+pauses : (left : ℕ) (input : List ℕ) → length input < left
+    → reads (Counted left) input ≡ Paused input (Counted (left - length input))
+pauses left input fits = grind (fits)
+
+-- The same with a count.
+pub counted : (n left : ℕ) (input : List ℕ)
+    → n ≤ left
+    → reads (Counted left) input
+      ≡ before (take n input) (reads (Counted (left - length (take n input))) (drop n input))
+counted n left input fits = elim (or_less left (length input)) [
+    | inl enough ↦
+        let taken : length (take n input) ≡ n = grind (fits, enough, lengths) in
+        ends left input enough
+          ∙ ap (λ count. Ended (take count input) [] (drop count input)) (sym (rejoined n left fits))
+          ∙ grind only (take-add n (left - n) input, drop-drop (left - n) n input,
+              ends (left - length (take n input)) (drop n input) (grind (fits, enough, lengths)), taken)
+    | inr less ↦
+        pauses left input less
+          ∙ ap (λ all. Paused all (Counted (left - length input))) (sym (take-append-drop n input))
+          ∙ ap (λ count. Paused (take n input ++ drop n input) (Counted count)) (grind (less, lengths))
+          ∙ sym (ap (before (take n input)) (pauses (left - length (take n input)) (drop n input) (grind (fits, less, lengths))))
+  ]
+  where
+    rejoined : (n left : ℕ) → n ≤ left → n + (left - n) ≡ left
+    rejoined n left fits = omega
+
+pub block_of : (n : ℕ) (it : Chunks) (input : List ℕ)
+    → in_content it ≡ true
+    → n ≤ it.left
+    → chunks it input
+      ≡ before (take n input) (chunks (record it { left = it.left - length (take n input) }) (drop n input))
+block_of n it input = by_state it.state
+  where
+    by_state : (state : State)
+        → in_content (record it { state = state }) ≡ true
+        → n ≤ it.left
+        → chunks (record it { state = state }) input
+          ≡ before (take n input)
+            (chunks (record it { state = state; left = it.left - length (take n input) }) (drop n input))
+    by_state Content _ fits = block n it.left it.extensions it.trailers it.trailer_count input fits
+    by_state _ is _ = absurd (grind only (is))
+
+pub all_open : (limit : ℕ) (input : List ℕ)
+    → length input ≤ limit
+    → reads (Open false) input ≡ before (take limit input) (reads (Open false) (drop limit input))
+all_open limit input fits = grind (fits, take-append-drop limit input)
+
+-- ---- The goals
+
+pub h1-decode-impl-Chunks-decode-returns-then-is_in_content {𝓁} :
+    h1-decode-impl-Chunks-decode-returns-then-is_in_content-goal {𝓁}
+h1-decode-impl-Chunks-decode-returns-then-is_in_content known =
+    let input = unread known.loop-self.buffer in
+    let n = known.at_most.result in
+    let size : known.len.result ≡ length (take n input) = grind only (known.len.ensures.value, known.as_slice.ensures.value, known.take-data.ensures.value) in
+    (grind (size, known.len.ensures.value, known.as_slice.ensures.value, known.at_most.ensures.value, known.if-is_empty.is,
+        known.is_empty-then-is_in_content.ensures.value, known.if-is_in_content.is, known.is_in_content.ensures.value,
+        known.take-data.ensures.value, lengths),
+      known.loop-self.invariant
+        ∙ block_of n known.loop-self.self input (grind only (known.if-is_in_content.is, known.is_in_content.ensures.value))
+            known.at_most.ensures.value.0
+        ∙ (grind only (known.end-self, size, known.take-data.ensures.value)))
+
+pub h1-decode-impl-Decoder-decode-returns-then-not-is_empty {𝓁} :
+    h1-decode-impl-Decoder-decode-returns-then-not-is_empty-goal {𝓁}
+h1-decode-impl-Decoder-decode-returns-then-not-is_empty known =
+    let input = unread known.args.buffer.old in
+    let fits : length input ≤ 18446744073709551615 =
+        grind (known.ranges.buffer-data-facts, known.target-width, known.wide_words, lengths) in
+    (grind (fits, known.take.ensures.value, known.if-not-is_empty.is, known.is_empty-in-Open.ensures.value, lengths),
+      grind only (all_open 18446744073709551615 input fits, known.take.ensures.value, known.in-Open.is, known.if-is_end.is,
+        known.end-is_end, known.end-value, known.end-self))
+
+pub h1-decode-impl-Decoder-decode-returns {𝓁} : h1-decode-impl-Decoder-decode-returns-goal {𝓁}
+h1-decode-impl-Decoder-decode-returns known =
+    let input = unread known.args.buffer.old in
+    elim known.match-self.branch [
+      | inl way ↦
+          let n = way.at_most.result in
+          let left = way.in-Counted.field-0 in
+          let size : way.len.result ≡ length (take n input) =
+              grind only (way.len.ensures.value, way.as_slice.ensures.value, way.take-data.ensures.value) in
+          let some : 0 < length (take n input) =
+              grind (way.at_most.ensures.value, way.if-left-eq0.is, way.if-is_empty.is, way.is_empty.ensures.value, lengths) in
+          subst
+            (λ result. Decodes known.args.self.old.field-0 known.args.self.new.field-0 input (unread known.args.buffer.new)
+              known.args.is_closed result)
+            (sym way.value-is)
+            (grind only (some, way.take-data.ensures.value),
+              grind only (counted n left input way.at_most.ensures.value.0, size, way.in-Counted.is, way.end-left, way.end-value,
+                known.end-self, way.take-data.ensures.value))
+      | inr (inl way) ↦
+          grind only (way.decode.ensures.value, way.in-InChunks.is, way.end-value, known.end-self, way.value-is)
+      | inr (inr way) ↦
+          grind (way.in-Open.is, way.if-is_end.is, way.is_empty-in-Open.ensures.value, way.if-not-is_empty.is,
+            way.if-not-is_closed.is, way.end-is_end, way.end-value, known.end-self, way.end-buffer, way.value-is)
+    ]

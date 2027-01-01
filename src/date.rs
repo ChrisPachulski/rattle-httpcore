@@ -172,10 +172,9 @@ fn fixdate(s: &str) -> Option<Fields> {
 /// `Sunday, 06-Nov-94 08:49:37 GMT`.
 fn rfc850(s: &str) -> Option<Fields> {
     let (weekday, s) = s.split_once(", ")?;
-    if s.len() != 22 || &s[18..] != " GMT" || &s[2..3] != "-" || &s[6..7] != "-" {
+    if s.len() != 22 || &s[18..] != " GMT" || &s[2..3] != "-" || &s[6..7] != "-" || &s[9..10] != " " {
         return None;
     }
-    // The original doesn't look at the byte between date and time.
     let (hour, minute, second) = clock(&s[10..18])?;
     let year = number(&s[7..9])?;
     Some(Fields {

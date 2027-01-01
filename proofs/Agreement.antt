@@ -1,0 +1,118 @@
+-- What a request that was accepted says: there is one way to tell where its body ends.
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, ⊤, ◌≡◌, ◌≢◌
+from Rattle.rattle_httpcore.specs use
+    Field, content_length, decide, no_fields, number, request_framing, same, take_field, take_fields, transfer_encoding
+from Rattle.rattle_httpcore.types use
+    Chunked, Length, UntilClose, h1-framing-Framing as Framing, h1-framing-ParseError as ParseError,
+    h1-framing-RequestFields as RequestFields
+from std.Bool use Bool, false, true
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- There is no `transfer-encoding`, and each `content-length` is this number.
+abbrev pub AllSay : ℕ → List Field → Type 0
+AllSay _ [] = ⊤
+AllSay count (field ∷ rest) =
+    (same transfer_encoding field.name ≡ false)
+    × (same content_length field.name ≡ true → number field.value ≡ Some count)
+    × AllSay count rest
+
+abbrev pub Fits : ℕ → Option ℕ → Type 0
+Fits _ None = ⊤
+Fits count (Some known) = known ≡ count
+
+one_says : (is_http_11 : Bool) (count : ℕ) (it : RequestFields) (field : Field) (next : RequestFields)
+    → take_field is_http_11 it field ≡ Ok next
+    → next.coding ≡ None
+    → Fits count next.length
+    → (same transfer_encoding field.name ≡ false)
+      × (same content_length field.name ≡ true → number field.value ≡ Some count)
+      × (it.coding ≡ None)
+      × Fits count it.length
+one_says is_http_11 count it field next is none fits = grind
+
+all_say : (is_http_11 : Bool) (count : ℕ) (it : RequestFields) (fields : List Field) (last : RequestFields)
+    → take_fields is_http_11 it fields ≡ Ok last
+    → last.coding ≡ None
+    → Fits count last.length
+    → AllSay count fields × (it.coding ≡ None) × Fits count it.length
+all_say is_http_11 count it [] last is none fits = grind only (is, none, fits)
+all_say is_http_11 count it (field ∷ rest) last is none fits =
+    next (λ later is. all_say is_http_11 count later rest last is none fits) (take_field is_http_11 it field) refl is
+  where
+    next : ((later : RequestFields)
+          → take_fields is_http_11 later rest ≡ Ok last
+          → AllSay count rest × (later.coding ≡ None) × Fits count later.length)
+        → (found : Result RequestFields ParseError)
+        → take_field is_http_11 it field ≡ found
+        → (elim found [ Ok it ↦ take_fields is_http_11 it rest | Err error ↦ Err error ]) ≡ Ok last
+        → AllSay count (field ∷ rest) × (it.coding ≡ None) × Fits count it.length
+    next _ (Err _) _ is = absurd (grind only is)
+    next again (Ok later) found is =
+        let after = again later is in
+        let here = one_says is_http_11 count it field later found after.1 after.2 in
+        ((here.0, here.1, after.0), here.2, here.3)
+
+-- A request that ends after so many bytes has no `transfer-encoding` at all, and no length that says otherwise. So
+-- one with two lengths that differ is never taken for a request with a length.
+pub length_is_agreed : (is_http_11 : Bool) (fields : List Field) (count : ℕ)
+    → request_framing is_http_11 fields ≡ Ok (Framing.Length count)
+    → AllSay count fields
+length_is_agreed is_http_11 fields count is = by_end (take_fields is_http_11 no_fields fields) refl is
+  where
+    decided : (last : RequestFields) → decide last ≡ Ok (Framing.Length count) → (last.coding ≡ None) × Fits count last.length
+    decided last is = grind
+
+    by_end : (found : Result RequestFields ParseError)
+        → take_fields is_http_11 no_fields fields ≡ found
+        → (elim found [ Ok it ↦ decide it | Err error ↦ Err error ]) ≡ Ok (Framing.Length count)
+        → AllSay count fields
+    by_end (Err _) _ is = absurd (grind only is)
+    by_end (Ok last) found is =
+        let end = decided last is in
+        (all_say is_http_11 count no_fields fields last found end.0 end.1).0
+
+-- A request's body never goes on until the connection ends.
+pub never_open : (is_http_11 : Bool) (fields : List Field) → request_framing is_http_11 fields ≢ Ok UntilClose
+never_open is_http_11 fields is = by_end (take_fields is_http_11 no_fields fields) is
+  where
+    decided : (last : RequestFields) → decide last ≢ Ok UntilClose
+    decided last is = grind
+
+    by_end : (found : Result RequestFields ParseError)
+        → (elim found [ Ok it ↦ decide it | Err error ↦ Err error ]) ≢ Ok UntilClose
+    by_end (Err _) is = absurd (grind only is)
+    by_end (Ok last) is = decided last is
+
+-- HTTP/1.0 has no chunks, so a request of it is never read as if it had.
+coding_needs_11 : (it : RequestFields) (fields : List Field) (last : RequestFields)
+    → it.coding ≡ None
+    → take_fields false it fields ≡ Ok last
+    → last.coding ≡ None
+coding_needs_11 it [] last none is = grind only (none, is)
+coding_needs_11 it (field ∷ rest) last none is =
+    next (λ later none is. coding_needs_11 later rest last none is) (take_field false it field) refl is
+  where
+    kept : (later : RequestFields) → take_field false it field ≡ Ok later → later.coding ≡ None
+    kept later is = grind
+
+    next : ((later : RequestFields) → later.coding ≡ None → take_fields false later rest ≡ Ok last → last.coding ≡ None)
+        → (found : Result RequestFields ParseError)
+        → take_field false it field ≡ found
+        → (elim found [ Ok it ↦ take_fields false it rest | Err error ↦ Err error ]) ≡ Ok last
+        → last.coding ≡ None
+    next _ (Err _) _ is = absurd (grind only is)
+    next again (Ok later) found is = again later (kept later found) is
+
+pub chunked_needs_11 : (fields : List Field) → request_framing false fields ≢ Ok Chunked
+chunked_needs_11 fields is = by_end (take_fields false no_fields fields) refl is
+  where
+    decided : (last : RequestFields) → last.coding ≡ None → decide last ≢ Ok Chunked
+    decided last none is = grind
+
+    by_end : (found : Result RequestFields ParseError)
+        → take_fields false no_fields fields ≡ found
+        → (elim found [ Ok it ↦ decide it | Err error ↦ Err error ]) ≢ Ok Chunked
+    by_end (Err _) _ is = absurd (grind only is)
+    by_end (Ok last) found is = decided last (coding_needs_11 no_fields fields last refl found) is

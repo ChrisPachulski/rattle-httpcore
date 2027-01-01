@@ -281,6 +281,25 @@ impl HeaderMap {
         Ok(())
     }
 
+    /// Keeps the values for which `keep` returns true.
+    pub fn retain<F: FnMut(&HeaderName, &mut HeaderValue) -> bool>(&mut self, mut keep: F) {
+        let mut at = 0;
+        while at < self.entries.len() {
+            let entry = &mut self.entries[at];
+            let keeps_first = keep(&entry.name, &mut entry.value);
+            let name = &entry.name;
+            entry.more.retain_mut(|value| keep(name, value));
+            if keeps_first {
+                at += 1;
+            } else if entry.more.is_empty() {
+                self.entries.swap_remove(at);
+            } else {
+                entry.value = entry.more.remove(0);
+                at += 1;
+            }
+        }
+    }
+
     /// Takes a name and all its values out, and gives the first of them.
     pub fn remove<K: AsHeaderName>(&mut self, name: K) -> Option<HeaderValue> {
         let at = name.find_in(self)?;

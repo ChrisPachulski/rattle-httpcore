@@ -1,3 +1,9 @@
+//! Takes a body off a buffer. `plain/h1/decode.rs` is the same code for cargo.
+
+#![dialect(Rust)]
+
+ghost { from Rattle.rattle_httpcore.specs use Decodes, Goes, is_over, unread };
+
 use std::fmt;
 use std::io;
 
@@ -19,10 +25,10 @@ pub struct Decoder(Kind);
 #[derive(Debug, Clone)]
 enum Kind {
     /// So many bytes are left.
-    Length(u64),
-    Chunked(Chunks),
-    /// Whether the end was seen.
-    UntilClose(bool),
+    Counted(u64),
+    InChunks(Chunks),
+    /// Everything until the connection ends. Whether that was seen.
+    Open(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -43,14 +49,14 @@ enum State {
     SpaceAfterSize,
     Extension,
     SizeLf,
-    Data,
-    DataCr,
-    DataLf,
+    /// What is left of the chunk, and then the `\r` after it.
+    Content,
+    ContentLf,
     Trailer,
     TrailerLf,
     EndCr,
     EndLf,
-    End,
+    Over,
 }
 
 /// What `Decoder::decode` found.
@@ -93,6 +99,7 @@ const fn cut(message: &'static str) -> BodyError {
     }
 }
 
+#[never_panics]
 const fn malformed(message: &'static str) -> BodyError {
     BodyError {
         kind: io::ErrorKind::InvalidInput,
@@ -100,6 +107,7 @@ const fn malformed(message: &'static str) -> BodyError {
     }
 }
 
+#[never_panics]
 const fn too_much(message: &'static str) -> BodyError {
     BodyError {
         kind: io::ErrorKind::InvalidData,
@@ -110,52 +118,54 @@ const fn too_much(message: &'static str) -> BodyError {
 const CUT_BODY: BodyError = cut("end of file before message length reached");
 
 impl Decoder {
-    pub fn new(framing: Framing) -> Decoder {
+    pub fn new(framing: Framing) -> Decoder
+        ensures { result.field-0 ≡ specs.starts framing }
+    {
         Decoder(match framing {
-            Framing::Length(length) => Kind::Length(length),
-            Framing::Chunked => Kind::Chunked(Chunks {
+            Framing::Length(length) => Kind::Counted(length),
+            Framing::Chunked => Kind::InChunks(Chunks {
                 state: State::Start,
                 left: 0,
                 extensions: 0,
                 trailers: Vec::new(),
                 trailer_count: 0,
             }),
-            Framing::UntilClose => Kind::UntilClose(false),
+            Framing::UntilClose => Kind::Open(false),
         })
     }
 
     /// Whether the whole body was taken, so that the next message starts in the buffer.
-    pub fn is_end(&self) -> bool {
+    pub fn is_end(&self) -> bool
+        ensures { result ≡ is_over self.now.field-0 }
+    {
         match &self.0 {
-            Kind::Length(left) => *left == 0,
-            Kind::Chunked(chunks) => chunks.state == State::End,
-            Kind::UntilClose(is_end) => *is_end,
+            Kind::Counted(left) => *left == 0,
+            Kind::InChunks(chunks) => chunks.is_over(),
+            Kind::Open(is_end) => *is_end,
         }
     }
 
     /// The next piece. `is_closed` says that nothing will be added to the buffer any more.
-    pub fn decode(
-        &mut self,
-        buffer: &mut ReadBuffer,
-        is_closed: bool,
-    ) -> Result<Decoded, BodyError> {
+    pub fn decode(&mut self, buffer: &mut ReadBuffer, is_closed: bool) -> Result<Decoded, BodyError>
+        ensures { Decodes self.old.field-0 self.new.field-0 (unread buffer.old) (unread buffer.new) is_closed result }
+    {
         match &mut self.0 {
-            Kind::Length(0) => Ok(Decoded::End),
-            Kind::Length(left) => {
-                if buffer.is_empty() {
-                    return if is_closed {
-                        Err(CUT_BODY)
-                    } else {
-                        Ok(Decoded::NeedsMore)
-                    };
+            Kind::Counted(left) => {
+                if *left == 0 {
+                    return Ok(Decoded::End);
                 }
-                let data = buffer.take(usize::try_from(*left).unwrap_or(usize::MAX));
-                *left -= data.len() as u64;
+                if buffer.is_empty() {
+                    return if is_closed { Err(CUT_BODY) } else { Ok(Decoded::NeedsMore) };
+                }
+                let data = buffer.take(at_most(*left));
+                *left -= data.as_slice().len() as u64;
                 Ok(Decoded::Data(data))
             }
-            Kind::Chunked(chunks) => chunks.decode(buffer, is_closed),
-            Kind::UntilClose(true) => Ok(Decoded::End),
-            Kind::UntilClose(is_end) => {
+            Kind::InChunks(chunks) => chunks.decode(buffer, is_closed),
+            Kind::Open(is_end) => {
+                if *is_end {
+                    return Ok(Decoded::End);
+                }
                 if !buffer.is_empty() {
                     return Ok(Decoded::Data(buffer.take(usize::MAX)));
                 }
@@ -169,25 +179,48 @@ impl Decoder {
     }
 }
 
+/// A count for `ReadBuffer::take`.
+#[never_panics]
+fn at_most(count: u64) -> usize
+    ensures { (result ≤ count) × (0 < count → 0 < result) }
+{
+    usize::try_from(count).unwrap_or(usize::MAX)
+}
+
 impl Chunks {
-    fn decode(&mut self, buffer: &mut ReadBuffer, is_closed: bool) -> Result<Decoded, BodyError> {
+    #[never_panics]
+    fn is_over(&self) -> bool
+        ensures { result ≡ specs.is_end_of self.now }
+    {
+        matches!(self.state, State::Over)
+    }
+
+    #[never_panics]
+    fn is_in_content(&self) -> bool
+        ensures { result ≡ specs.in_content self.now }
+    {
+        matches!(self.state, State::Content) && self.left > 0
+    }
+
+    fn decode(&mut self, buffer: &mut ReadBuffer, is_closed: bool) -> Result<Decoded, BodyError>
+        ensures {
+            Decodes (types.InChunks self.old) (types.InChunks self.new) (unread buffer.old) (unread buffer.new) is_closed
+              result
+        }
+    {
         loop {
-            if self.state == State::End {
+            if self.is_over() {
+                if !self.trailers.is_empty() {
+                    return self.finish_trailers();
+                }
                 return Ok(Decoded::End);
             }
-            if self.state == State::Data {
+            if self.is_in_content() {
                 if buffer.is_empty() {
-                    return if is_closed {
-                        Err(CUT_BODY)
-                    } else {
-                        Ok(Decoded::NeedsMore)
-                    };
+                    return if is_closed { Err(CUT_BODY) } else { Ok(Decoded::NeedsMore) };
                 }
-                let data = buffer.take(usize::try_from(self.left).unwrap_or(usize::MAX));
-                self.left -= data.len() as u64;
-                if self.left == 0 {
-                    self.state = State::DataCr;
-                }
+                let data = buffer.take(at_most(self.left));
+                self.left -= data.as_slice().len() as u64;
                 return Ok(Decoded::Data(data));
             }
             let Some(byte) = buffer.next() else {
@@ -197,63 +230,71 @@ impl Chunks {
                     Ok(Decoded::NeedsMore)
                 };
             };
-            self.state = self.step(byte)?;
-            if self.state == State::End && !self.trailers.is_empty() {
-                return self.finish_trailers();
-            }
+            self.step(byte)?;
         }
     }
 
-    fn step(&mut self, byte: u8) -> Result<State, BodyError> {
+    /// Takes one byte that is no content.
+    #[never_panics]
+    fn step(&mut self, byte: u8) -> Result<(), BodyError>
+        ensures { Goes self.old byte self.new result }
+    {
         match self.state {
             State::Start => match digit(byte) {
                 Some(digit) => self.add_digit(digit),
                 None => Err(malformed("Invalid chunk size line: missing size digit")),
             },
-            State::Size => match (byte, digit(byte)) {
-                (_, Some(digit)) => self.add_digit(digit),
-                (b' ' | b'\t', _) => Ok(State::SpaceAfterSize),
-                (b';', _) => Ok(State::Extension),
-                (b'\r', _) => Ok(State::SizeLf),
-                _ => Err(malformed("Invalid chunk size line: Invalid Size")),
+            State::Size => match digit(byte) {
+                Some(digit) => self.add_digit(digit),
+                None => match byte {
+                    b' ' | b'\t' => self.go_to(State::SpaceAfterSize),
+                    b';' => self.go_to(State::Extension),
+                    b'\r' => self.go_to(State::SizeLf),
+                    _ => Err(malformed("Invalid chunk size line: Invalid Size")),
+                },
             },
             State::SpaceAfterSize => match byte {
-                b' ' | b'\t' => Ok(State::SpaceAfterSize),
-                b';' => Ok(State::Extension),
-                b'\r' => Ok(State::SizeLf),
+                b' ' | b'\t' => Ok(()),
+                b';' => self.go_to(State::Extension),
+                b'\r' => self.go_to(State::SizeLf),
                 _ => Err(malformed("Invalid chunk size linear white space")),
             },
             State::Extension => match byte {
-                b'\r' => Ok(State::SizeLf),
+                b'\r' => self.go_to(State::SizeLf),
                 b'\n' => Err(too_much("invalid chunk extension contains newline")),
                 _ => {
-                    self.extensions += 1;
-                    if self.extensions >= MAX_EXTENSIONS {
+                    if self.extensions >= MAX_EXTENSIONS - 1 {
                         return Err(too_much("chunk extensions over limit"));
                     }
-                    Ok(State::Extension)
+                    self.extensions += 1;
+                    Ok(())
                 }
             },
-            State::SizeLf => match byte {
-                b'\n' if self.left == 0 => Ok(State::EndCr),
-                b'\n' => Ok(State::Data),
-                _ => Err(malformed("Invalid chunk size LF")),
-            },
-            State::DataCr => match byte {
-                b'\r' => Ok(State::DataLf),
-                _ => Err(malformed("Invalid chunk body CR")),
-            },
-            State::DataLf => match byte {
-                b'\n' => Ok(State::Start),
-                _ => Err(malformed("Invalid chunk body LF")),
-            },
+            State::SizeLf => {
+                if byte != b'\n' {
+                    return Err(malformed("Invalid chunk size LF"));
+                }
+                self.go_to(if self.left == 0 { State::EndCr } else { State::Content })
+            }
+            State::Content => {
+                if byte != b'\r' {
+                    return Err(malformed("Invalid chunk body CR"));
+                }
+                self.go_to(State::ContentLf)
+            }
+            State::ContentLf => {
+                if byte != b'\n' {
+                    return Err(malformed("Invalid chunk body LF"));
+                }
+                self.go_to(State::Start)
+            }
             State::Trailer => {
                 self.add_trailer_byte(byte)?;
-                Ok(if byte == b'\r' {
-                    State::TrailerLf
-                } else {
-                    State::Trailer
-                })
+                match byte {
+                    b'\r' => self.go_to(State::TrailerLf),
+                    b'\n' => Err(malformed("Invalid trailer line ending")),
+                    _ => Ok(()),
+                }
             }
             State::TrailerLf => {
                 if byte != b'\n' {
@@ -264,19 +305,22 @@ impl Chunks {
                 }
                 self.trailer_count += 1;
                 self.add_trailer_byte(byte)?;
-                Ok(State::EndCr)
+                self.go_to(State::EndCr)
             }
-            State::EndCr => {
-                // The first byte of the trailers can't go over the limit.
-                if byte == b'\r' {
+            State::EndCr => match byte {
+                b'\r' => {
                     if !self.trailers.is_empty() {
                         self.add_trailer_byte(byte)?;
                     }
-                    return Ok(State::EndLf);
+                    self.go_to(State::EndLf)
                 }
-                self.add_trailer_byte(byte)?;
-                Ok(State::Trailer)
-            }
+                b'\n' => Err(malformed("Invalid trailer line ending")),
+                // The first byte of the trailers can't go over the limit.
+                _ => {
+                    self.add_trailer_byte(byte)?;
+                    self.go_to(State::Trailer)
+                }
+            },
             State::EndLf => {
                 if byte != b'\n' {
                     return Err(malformed("Invalid chunk end LF"));
@@ -284,27 +328,36 @@ impl Chunks {
                 if !self.trailers.is_empty() {
                     self.add_trailer_byte(byte)?;
                 }
-                Ok(State::End)
+                self.go_to(State::Over)
             }
-            State::Data | State::End => Ok(self.state),
+            State::Over => Ok(()),
         }
     }
 
-    fn add_digit(&mut self, digit: u8) -> Result<State, BodyError> {
-        match self
-            .left
-            .checked_mul(16)
-            .and_then(|size| size.checked_add(digit as u64))
-        {
-            Some(size) => {
-                self.left = size;
-                Ok(State::Size)
-            }
-            None => Err(too_much("invalid chunk size: overflow")),
-        }
+    #[never_panics]
+    fn go_to(&mut self, state: State) -> Result<(), BodyError>
+        ensures { (result ≡ Ok tt) × (self.new ≡ specs.at state self.old) }
+    {
+        self.state = state;
+        Ok(())
     }
 
-    fn add_trailer_byte(&mut self, byte: u8) -> Result<(), BodyError> {
+    #[never_panics]
+    fn add_digit(&mut self, digit: u8) -> Result<(), BodyError>
+        ensures { specs.AddsDigit digit self.old self.new result }
+    {
+        if self.left > (u64::MAX - digit as u64) / 16 {
+            return Err(too_much("invalid chunk size: overflow"));
+        }
+        self.left = self.left * 16 + digit as u64;
+        self.state = State::Size;
+        Ok(())
+    }
+
+    #[never_panics]
+    fn add_trailer_byte(&mut self, byte: u8) -> Result<(), BodyError>
+        ensures { specs.AddsByte byte self.old self.new result }
+    {
         self.trailers.push(byte);
         if self.trailers.len() >= MAX_TRAILERS {
             return Err(too_much("chunk trailers bytes over limit"));
@@ -312,10 +365,9 @@ impl Chunks {
         Ok(())
     }
 
-    fn finish_trailers(&mut self) -> Result<Decoded, BodyError> {
-        if self.trailer_count >= MAX_HEADERS {
-            return Err(too_much("chunk trailers count overflow"));
-        }
+    fn finish_trailers(&mut self) -> Result<Decoded, BodyError>
+        ensures { specs.Finishes self.old self.new result }
+    {
         let raw = std::mem::take(&mut self.trailers);
         match parse_trailers(raw.as_slice(), self.trailer_count) {
             Some(trailers) => Ok(Decoded::Trailers(trailers)),
@@ -324,7 +376,10 @@ impl Chunks {
     }
 }
 
-fn digit(byte: u8) -> Option<u8> {
+#[never_panics]
+fn digit(byte: u8) -> Option<u8>
+    ensures { result ≡ specs.hex_digit byte }
+{
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -416,6 +471,8 @@ mod tests {
             ("0\r\na: b\rc", "Invalid trailer end LF"),
             ("0\r\n\ra", "Invalid chunk end LF"),
             ("0\r\na b\r\n\r\n", "invalid trailers"),
+            ("0\r\n\nGET", "Invalid trailer line ending"),
+            ("0\r\na: b\n\nGET", "Invalid trailer line ending"),
         ] {
             assert_eq!(chunked(text), Err(why.to_string()), "{text:?}");
         }
@@ -431,8 +488,8 @@ mod tests {
         let text = text.replace(";", ";x");
         assert!(decode(Framing::Chunked, text.as_bytes(), 4096).is_err());
         let text = |count: usize| format!("0\r\n{}\r\n", "a: b\r\n".repeat(count));
-        assert!(decode(Framing::Chunked, text(MAX_HEADERS - 1).as_bytes(), 4096).is_ok());
-        assert!(decode(Framing::Chunked, text(MAX_HEADERS).as_bytes(), 4096).is_err());
+        assert!(decode(Framing::Chunked, text(MAX_HEADERS).as_bytes(), 4096).is_ok());
+        assert!(decode(Framing::Chunked, text(MAX_HEADERS + 1).as_bytes(), 4096).is_err());
         let text = format!("0\r\na: {}\r\n\r\n", "x".repeat(MAX_TRAILERS));
         assert!(decode(Framing::Chunked, text.as_bytes(), 4096).is_err());
     }

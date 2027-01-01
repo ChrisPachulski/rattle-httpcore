@@ -7,7 +7,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="License: MIT">
   <img src="https://img.shields.io/badge/dependencies-none-111111?style=flat-square" alt="Dependencies: none">
-  <img src="https://img.shields.io/badge/Rattle%20build-memory%20safety%20proved-111111?style=flat-square" alt="Rattle build: memory safety proved">
+  <img src="https://img.shields.io/badge/message%20framing-proved-111111?style=flat-square" alt="Message framing: proved">
 </p>
 
 Much of HTTP isn't I/O. It is knowing where a head ends, how long a body is, and whether the connection may stay open
@@ -20,31 +20,32 @@ afterwards.
 
 It replaces:
 
-- **The types**: [http](https://github.com/hyperium/http) 1.4.2, with `Request`, `Response`, `HeaderMap`, `Uri`, `Method`,
+- **The types**: [http](https://github.com/hyperium/http) 1.6.0, with `Request`, `Response`, `HeaderMap`, `Uri`, `Method`,
   `StatusCode`, ...
-- **Bodies**: parts of [bytes](https://github.com/tokio-rs/bytes) 1.12 (`Bytes`) and of
+- **Bodies**: parts of [bytes](https://github.com/tokio-rs/bytes) 1.12.2 (`Bytes`) and of
   [http-body](https://github.com/hyperium/http-body) 1.1 and http-body-util 0.1.5 (`body`).
-- **Dates**: [httpdate](https://github.com/pyfisch/httpdate) 1.0.3 (`date`).
-- **Messages**: the HTTP/1.1 message handling of [hyper](https://github.com/hyperium/hyper) 1.10.1 and
+- **Dates**: [httpdate](https://github.com/pyfisch/httpdate) 1.0.4 (`date`).
+- **Messages**: the HTTP/1.1 message handling of [hyper](https://github.com/hyperium/hyper) 1.13.1 and
   [httparse](https://github.com/seanmonstar/httparse) 1.10.1 (`h1`), on byte buffers, for any runtime.
 
 ## Quick start
 
-With Bazel, in your `MODULE.bazel`:
+It is for x86-64 Linux, like [Rattle](https://github.com/anthropics/rattle) itself. In `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "rattle")
-local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
-
 bazel_dep(name = "rattle_httpcore")
-local_path_override(module_name = "rattle_httpcore", path = "../rattle-httpcore")
+git_override(
+    module_name = "rattle_httpcore",
+    remote = "https://github.com/ChrisPachulski/rattle-httpcore.git",
+    branch = "main",  # or pin it: commit = "..."
+)
 ```
 
-and `"@rattle_httpcore//:rattle_httpcore"` in the `deps` of your crate. `rattle` is the `rattle/` folder of a checkout of
-[Rattle](https://github.com/anthropics/rattle) whose compiler is built; to build here, set its path in this repository's
-`MODULE.bazel` too.
+and in `BUILD.bazel`, `"@rattle_httpcore//:rattle_httpcore"` among the `deps`. Bazel reads overrides only from the module that
+you build, so yours needs one for `rattle` too, as in this repository's `MODULE.bazel`. Change the path of `rattle` to your
+checkout of it, with its compiler built.
 
-With cargo (Rust 2024 edition; tested with 1.96): `rattle_httpcore = { path = "../rattle-httpcore" }`.
+With cargo: `rattle_httpcore = { git = "https://github.com/ChrisPachulski/rattle-httpcore" }`.
 
 ```rust
 use rattle_httpcore::{Method, Request, header};
@@ -86,23 +87,76 @@ flowchart TD
     classDef output fill:#1a3a2a,stroke:#00ff88,color:#e0e0e0
 ```
 
-## What was tested
+## Where a body ends
 
-- 36 unit tests, which pass under rustc (`cargo test`, with 1 doctest) and under Rattle
-  (`bazel test //:rattle_httpcore_test`).
-- 5 tests in `oracle/`, all passing: the types against http 1.4.2, dates against httpdate 1.0.3, and the client half
-  of `h1` against hyper 1.10.1. `Bytes` is not compared with bytes. Run them with `cd oracle && cargo test --release`.
-  The server half is compared with hyper in the `oracle/` of `rattle-http`.
+Two readers of one connection that disagree about this can be made to see different requests. These are hyper 1.13.1's decisions, and
+`specs/Framing.antt` states them as one function of the header fields:
 
-There is no benchmark.
+| A request with | is read as |
+|---|---|
+| `transfer-encoding` whose last coding is `chunked` | chunked. If there is a `content-length` too, it is dropped from the head, and the connection closes after the response. |
+| `transfer-encoding` that ends otherwise, or in HTTP/1.0 | an error |
+| lengths that differ, or one that is no number, before any `transfer-encoding` | an error |
+| one length, even if it is said twice | that many bytes. The head keeps one of them. |
+| neither | no body |
+
+With a response, `transfer-encoding` also wins over a length. If it doesn't end in `chunked`, or if there is neither, the body ends with the
+connection.
 
 ## Proof status
 
-The Rattle build of this crate and of its tests is proved (`bazel build //:rattle_httpcore` checks it), with Rattle at commit
-`3237c149`. For `.rs` files such a proof means memory safety, no undefined behaviour, and nothing more. There are no
-contracts here, so nothing is proved about what the functions return, and the code can still panic, run forever or give
-wrong answers. Builds by cargo are not covered. The rule sets `const_eval`, which the
-proof needs for a constant.
+`bazel build //:rattle_httpcore` proves this library, with no axiom and nothing left out, with Rattle at commit `3237c1496`. All of it has no
+undefined behaviour, as far as Rattle's own assumptions hold (see its docs). The `.rt` files also have contracts, in terms of `specs/`:
+
+| | What is proved |
+|---|---|
+| `RequestFields`, `AnswerFields`, `parse_length`, `is_chunked`, `has_option` | The framing and `keep_alive` are those that `specs/Framing.antt` gives for the list of header fields. |
+| `proofs/Agreement.antt`, about that function | A request that ends after n bytes has no `transfer-encoding`, and each `content-length` in it says n. No request's body goes on until the connection closes. HTTP/1.0 is never chunked. |
+| `request_head`, `response_head` | The method, target, version, status, reason, fields and what is left are those of `specs/Head.antt`, or the same error, or the same wish for more bytes. A target that isn't UTF-8 is refused too. |
+| `Decoder` | Each piece that `decode` gives is the next part of the one reading that `specs/Body.antt` gives of the input, and the buffer is left right after it. At `is_end` it is left right after the body. |
+| `cuts`, about that reading | It is the same however the input is cut into pieces. |
+| `Encoder`'s chunks, `chunk_is_read_back` | What is written for a chunk, and at the end, is read back as the same data and nothing else. |
+| `HeaderName::from_bytes`, `Method::from_bytes` | They take exactly the names made of token bytes, and of a header's at most 65535. A method keeps its text. |
+| `HeaderValue::from_bytes`, `from_str`, `from_maybe_shared` | They take exactly the bytes that are allowed, and keep them. |
+| `ReadBuffer` | What is unread after each call, but for `space`, `keep` and `skip_line_breaks`. |
+
+`request_head`, `response_head`, the reading of the framing, and the decoder's step for one byte are also proved never to panic, whatever
+comes in.
+
+Not proved:
+
+- `parse.rs`, which joins these parts: that `HeadReader` calls them in this order, puts the fields into the `HeaderMap` and leaves out a
+  `content-length` that doesn't count, and that a response to `HEAD` or with 204 has no body.
+- That a header's name is kept in lower case, and `HeaderMap`, `Uri`, `date`, `body` and the heads that are written. For these the proof says
+  that they have no undefined behaviour, and nothing more.
+- The fields that come out of a body's trailers. That their bytes are the right ones is proved.
+- That calls end, or that other functions don't panic, such as `HeadReader` and `decode` as a whole.
+
+The tests cover those. Cargo builds `src/plain/`, a copy of the `.rt` files without the contracts, and a test in `oracle/` compares the two. The
+program that runs the unit tests under Rattle isn't proved. The rule sets `const_eval`, which the proof needs for a constant.
+
+Of 18 bugs planted in the proved files, such as lengths that may differ, a `\n` that ends a chunk's size, or a blank before the colon, the proof
+refused 18.
+
+## Tests
+
+```sh
+bazel test //:rattle_httpcore_test   # the unit tests, built by Rattle
+cargo test                           # the same, built by rustc
+(cd oracle && cargo test --release)  # against the real crates
+```
+
+| | Passed |
+|---|---|
+| Unit tests, Rattle | 36 of 36 |
+| Unit tests, rustc | 36 of 36, and 1 doctest |
+| Oracle, a server's half | 60,000 connections with up to 3 requests each, a quarter of them damaged, cut at random: the same requests, bodies and trailers as hyper 1.13.1 hands out (29,494 requests) |
+| Oracle, a client's half | 40,000 exchanges, as hyper's client sends and reads them |
+| Oracle, types | 300,000 URIs, 200,768 names, values and methods each, and 20,000 header maps against http 1.6.0, and 200,000 dates against httpdate 1.0.4 |
+
+Run with Rattle at commit `3237c1496`, Bazel 9.3.1 and rustc 1.96.1. `Bytes` is not compared with bytes. The server's
+test compares the requests that come out, and not whether damaged input is refused at once or waited on. [bench/RESULTS.md](bench/RESULTS.md) has
+timings.
 
 ## Limits
 

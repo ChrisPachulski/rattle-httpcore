@@ -1,0 +1,182 @@
+-- How the end of a message's body is found: RFC 9112, section 6.3, as hyper 1.13.1 decides it.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, ⊤, ◌≡◌
+from Rattle.rattle_httpcore.specs.Text use ends_chunked, every, has_option, is_visible, parts, same, trim
+from Rattle.rattle_httpcore.types use
+    Chunked, ContentLengthInvalid, Length, TooLarge, TransferEncodingInvalid, TransferEncodingUnexpected, UntilClose,
+    h1-framing-AnswerFields as AnswerFields, h1-framing-Framing as Framing, h1-framing-ParseError as ParseError,
+    h1-framing-RawHeader as RawHeader, h1-framing-RequestFields as RequestFields
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use [], map, ◌∷◌
+
+-- ---- Lengths
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub number_from : (so_far : ℕ) → List ℕ → Option ℕ
+number_from so_far [] = Some so_far
+number_from so_far (byte ∷ rest) =
+    cond (is_digit byte && ltb (so_far * 10 + (byte - 48)) 18446744073709551616)
+      (number_from (so_far * 10 + (byte - 48)) rest) None
+
+-- One digit or more, and nothing else. The number has to stay below 2^64.
+abbrev pub number : List ℕ → Option ℕ
+number [] = None
+number (byte ∷ rest) = number_from 0 (byte ∷ rest)
+
+-- What has been said of the length: nothing yet, one number, or what is no number or two that differ.
+abbrev pub agrees : Option (Option ℕ) → Option ℕ → Option (Option ℕ)
+agrees None found = Some found
+agrees (Some None) _ = Some None
+agrees (Some (Some _)) None = Some None
+agrees (Some (Some known)) (Some found) = Some (cond (eqb known found) (Some known) None)
+
+abbrev pub all_agree : Option (Option ℕ) → List (List ℕ) → Option (Option ℕ)
+all_agree known [] = known
+all_agree known (part ∷ rest) = all_agree (agrees known (number (trim part))) rest
+
+-- One value of a `content-length`, which may be a list in a response.
+abbrev pub line_agrees : Option (Option ℕ) → List ℕ → Option (Option ℕ)
+line_agrees known value = cond (every is_visible value) (all_agree known (parts value)) (Some None)
+
+-- ---- Names
+
+-- "transfer-encoding", "content-length", "connection", "expect", "upgrade"
+abbrev pub transfer_encoding : List ℕ
+transfer_encoding = [ 116, 114, 97, 110, 115, 102, 101, 114, 45, 101, 110, 99, 111, 100, 105, 110, 103 ]
+
+abbrev pub content_length : List ℕ
+content_length = [ 99, 111, 110, 116, 101, 110, 116, 45, 108, 101, 110, 103, 116, 104 ]
+
+abbrev pub connection : List ℕ
+connection = [ 99, 111, 110, 110, 101, 99, 116, 105, 111, 110 ]
+
+abbrev pub expect : List ℕ
+expect = [ 101, 120, 112, 101, 99, 116 ]
+
+abbrev pub upgrade : List ℕ
+upgrade = [ 117, 112, 103, 114, 97, 100, 101 ]
+
+-- "close", "keep-alive", "100-continue"
+abbrev pub close : List ℕ
+close = [ 99, 108, 111, 115, 101 ]
+
+abbrev pub keep_alive : List ℕ
+keep_alive = [ 107, 101, 101, 112, 45, 97, 108, 105, 118, 101 ]
+
+abbrev pub hundred_continue : List ℕ
+hundred_continue = [ 49, 48, 48, 45, 99, 111, 110, 116, 105, 110, 117, 101 ]
+
+-- ---- Requests
+
+pub record Field : Type 0 where
+  pub name : List ℕ
+  pub value : List ℕ
+
+abbrev pub field_of : RawHeader → Field
+field_of raw = record { name = raw.name.now; value = raw.value.now }
+
+-- A `content-length` that says `found`. Each has to say the same.
+abbrev pub take_length : RequestFields → Option ℕ → Option ℕ → Result RequestFields ParseError
+take_length it _ None = Err ContentLengthInvalid
+take_length it (Some known) (Some found) = cond (eqb known found) (Ok it) (Err ContentLengthInvalid)
+take_length it None (Some found) =
+    cond (leb found 18446744073709551613) (Ok (record it { length = Some found })) (Err TooLarge)
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- What one more header field changes, in a request of HTTP/1.1 or 1.0.
+abbrev pub take_field : (is_http_11 : Bool) → RequestFields → Field → Result RequestFields ParseError
+take_field is_http_11 it field =
+    cond (ltb 65535 (length field.name)) (Err TooLarge)
+      (cond (same transfer_encoding field.name)
+        (cond is_http_11
+          (Ok (record it { coding = Some (ends_chunked field.value); length = None })) (Err TransferEncodingUnexpected))
+        (cond (same content_length field.name)
+          (cond (is_some it.coding) (Ok (record it { has_length = true }))
+            (take_length (record it { has_length = true }) it.length (number field.value)))
+          (Ok
+            (cond (same connection field.name)
+              (record it {
+                closes = it.closes || has_option close field.value;
+                keeps = it.keeps || has_option keep_alive field.value;
+              })
+              (cond (same expect field.name) (record it { expects_continue = same hundred_continue field.value })
+                (cond (same upgrade field.name) (record it { upgrades = true }) it))))))
+
+abbrev pub take_fields : (is_http_11 : Bool) → RequestFields → List Field → Result RequestFields ParseError
+take_fields _ it [] = Ok it
+take_fields is_http_11 it (field ∷ rest) =
+    elim (take_field is_http_11 it field) [ Ok next ↦ take_fields is_http_11 next rest | Err error ↦ Err error ]
+
+abbrev pub no_fields : RequestFields
+no_fields = record {
+  length = None;
+  has_length = false;
+  coding = None;
+  closes = false;
+  keeps = false;
+  expects_continue = false;
+  upgrades = false;
+}
+
+-- The codings decide if there are any, and then the last has to be chunked. Without a length there is no body.
+abbrev pub decide : RequestFields → Result Framing ParseError
+decide it = elim it.coding [
+  | Some true ↦ Ok Chunked
+  | Some false ↦ Err TransferEncodingInvalid
+  | None ↦ Ok (elim it.length [ Some count ↦ Length count | None ↦ Length 0 ]) ]
+
+-- The one reading of a request's header fields.
+abbrev pub request_framing : (is_http_11 : Bool) → List Field → Result Framing ParseError
+request_framing is_http_11 fields =
+    elim (take_fields is_http_11 no_fields fields) [ Ok it ↦ decide it | Err error ↦ Err error ]
+
+-- What a loop over the fields did with one of them.
+abbrev pub Takes : (expected : Result RequestFields ParseError) → (new : RequestFields) → Result ⊤ ParseError → Type 0
+Takes (Ok next) new (Ok _) = new ≡ next
+Takes (Ok _) _ (Err _) = ⊥
+Takes (Err _) _ (Ok _) = ⊥
+Takes (Err expected) _ (Err error) = error ≡ expected
+
+-- Whether another request may follow: not after a `close`, and not if it was ambiguous how this one ends.
+abbrev pub stays_open : (is_http_11 : Bool) → RequestFields → Bool
+stays_open is_http_11 it =
+    not it.closes && (is_http_11 || it.keeps) && not (it.has_length && is_some it.coding)
+
+-- ---- Responses
+
+abbrev pub take_answer_field : AnswerFields → Field → AnswerFields
+take_answer_field it field =
+    cond (same transfer_encoding field.name) (record it { coding = Some (ends_chunked field.value) })
+      (cond (same content_length field.name) (record it { length = line_agrees it.length field.value })
+        (cond (same connection field.name)
+          (record it {
+            closes = it.closes || has_option close field.value;
+            keeps = it.keeps || has_option keep_alive field.value;
+          })
+          it))
+
+abbrev pub take_answer_fields : AnswerFields → List Field → AnswerFields
+take_answer_fields it [] = it
+take_answer_fields it (field ∷ rest) = take_answer_fields (take_answer_field it field) rest
+
+abbrev pub no_answer_fields : AnswerFields
+no_answer_fields = record { length = None; coding = None; closes = false; keeps = false }
+
+abbrev pub decide_answer : (is_http_11 : Bool) → AnswerFields → Result Framing ParseError
+decide_answer is_http_11 it = elim it.coding [
+  | Some is_chunked ↦ cond is_http_11 (Ok (cond is_chunked Chunked UntilClose)) (Err TransferEncodingUnexpected)
+  | None ↦ elim it.length [
+    | Some (Some count) ↦ cond (leb count 18446744073709551613) (Ok (Length count)) (Err TooLarge)
+    | Some None ↦ Err ContentLengthInvalid
+    | None ↦ Ok UntilClose ] ]
+
+-- The one reading of a response's header fields, if its status and the request's method let it have a body.
+abbrev pub answer_framing : (is_http_11 : Bool) → List Field → Result Framing ParseError
+answer_framing is_http_11 fields = decide_answer is_http_11 (take_answer_fields no_answer_fields fields)

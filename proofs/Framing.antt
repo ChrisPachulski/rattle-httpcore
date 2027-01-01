@@ -1,0 +1,105 @@
+-- What `src/h1/framing.rt` needs.
+from RattleGenerated.Prelude use ThisTarget
+
+mod Framing ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_httpcore.crate.needs use
+    h1-framing-cut-loop-at-preserved-goal, h1-framing-cut-returns-goal, h1-framing-cut-returns-then-text-eq44-goal,
+    h1-framing-ends_chunked-loop-left-preserved-goal, h1-framing-is_same-returns-then-len-len-goal,
+    h1-framing-trim_end-loop-end-preserved-goal, h1-framing-trim_end-returns-goal
+from Rattle.rattle_httpcore.crate.proofs.Words use
+    append_none, drop_next, last_any, onto_all, onto_last, onto_one, same_length, take_next, trim_end_blank, trim_end_other
+from Rattle.rattle_httpcore.specs use Cuts, is_blank, last_or, parts, same, trim_end
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌, ◌≢◌
+from RattleOwnership.References use RefValue
+from native.List use drop, drop_of_length-le, get_elem?, length, take, take_of_length-le
+from std.Bool use false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub h1-framing-is_same-returns-then-len-len {𝓁} : h1-framing-is_same-returns-then-len-len-goal {𝓁}
+h1-framing-is_same-returns-then-len-len known =
+    differ (same known.args.word.now known.args.text.now) refl
+  where
+    differ : (is : _) → same known.args.word.now known.args.text.now ≡ is → false ≡ is
+    differ false _ = refl
+    differ true is = absurd (grind (same_length known.args.word.now known.args.text.now is, known.len.ensures.value,
+        known.len-2.ensures.value, known.if-len-len.is))
+
+-- The last part of a text is that of what comes after its first comma.
+last_of : (text part : List ℕ) (more : Option (RefValue (List ℕ)))
+    → Cuts text part more
+    → last_or [] (parts text) ≡ elim more [ Some rest ↦ last_or [] (parts rest.now) | None ↦ part ]
+last_of text part None cuts = ap (last_or []) cuts
+last_of text part (Some rest) cuts = ap (last_or []) cuts ∙ last_any rest.now part []
+
+pub h1-framing-ends_chunked-loop-left-preserved {𝓁} : h1-framing-ends_chunked-loop-left-preserved-goal {𝓁}
+h1-framing-ends_chunked-loop-left-preserved known =
+    (grind only (known.loop-left.invariant, known.in-Some.is))
+      ∙ last_of known.in-Some.field-0.now known.cut-part.result.0.now known.cut-part.result.1 known.cut-part.ensures.value
+
+pub h1-framing-cut-loop-at-preserved {𝓁} : h1-framing-cut-loop-at-preserved-goal {𝓁}
+h1-framing-cut-loop-at-preserved known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let byte = known.element-text.value in
+    (grind only (known.at.is, known.loop-at-test.is, known.len.ensures.value),
+      known.loop-at.invariant.1
+        ∙ ap (λ rest. onto_all (take at text) (parts rest)) (drop_next text at byte known.element-text.is)
+        ∙ (grind only (known.if-text-eq44.is, onto_last (take at text) byte (parts (drop (at + 1) text)),
+          take_next text at byte known.element-text.is, known.at.is)))
+
+pub h1-framing-cut-returns-then-text-eq44 {𝓁} : h1-framing-cut-returns-then-text-eq44-goal {𝓁}
+h1-framing-cut-returns-then-text-eq44 known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    known.loop-at.invariant.1
+      ∙ ap (λ rest. onto_all (take at text) (parts rest)) (drop_next text at known.element-text.value known.element-text.is)
+      ∙ (grind only (known.if-text-eq44.is, onto_one (take at text) [] (parts (drop (at + 1) text)), append_none (take at text),
+        known.checked_subslice.ensures.picks, known.checked_subslice-then-text-eq44.ensures.picks))
+
+pub h1-framing-cut-returns {𝓁} : h1-framing-cut-returns-goal {𝓁}
+h1-framing-cut-returns known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let over : length text ≤ at = grind only (known.loop-at-test.is, known.len.ensures.value) in
+    known.loop-at.invariant.1
+      ∙ ap (λ rest. onto_all (take at text) (parts rest)) (drop_of_length-le text over)
+      ∙ onto_one (take at text) [] []
+      ∙ ap (λ all. [ all ]) (append_none (take at text) ∙ take_of_length-le text over)
+
+shorter : (text : List ℕ) (end byte : ℕ)
+    → 0 < end → get_elem? text (end - 1) ≡ Some byte → take end text ≡ take (end - 1) text ++ [ byte ]
+shorter text end byte some is = ap (λ count. take count text) (again end some) ∙ take_next text (end - 1) byte is
+  where
+    again : (end : ℕ) → 0 < end → end ≡ end - 1 + 1
+    again end some = omega
+
+pub h1-framing-trim_end-loop-end-preserved {𝓁} : h1-framing-trim_end-loop-end-preserved-goal {𝓁}
+h1-framing-trim_end-loop-end-preserved known =
+    let text = known.args.text.now in
+    let end = known.loop-end.end in
+    let byte = known.element-text.value in
+    (grind only (known.loop-end.invariant.0, known.end.is),
+      known.loop-end.invariant.1
+        ∙ ap trim_end (shorter text end byte known.if-end-gt0.is known.element-text.is)
+        ∙ trim_end_blank (take (end - 1) text) byte (grind only (known.is_blank.ensures.value, known.if-is_blank.is))
+        ∙ ap (λ count. trim_end (take count text)) (sym known.end.is))
+
+pub h1-framing-trim_end-returns {𝓁} : h1-framing-trim_end-returns-goal {𝓁}
+h1-framing-trim_end-returns known =
+    let text = known.args.text.now in
+    let end = known.loop-end.end in
+    known.checked_subslice.ensures.picks
+      ∙ sym (known.loop-end.invariant.1
+        ∙ elim known.not-then-end-gt0.branch [
+          | inl way ↦ grind only (way.if-end-gt0.is)
+          | inr way ↦
+              let split = shorter text end way.element-text.value way.if-end-gt0.is way.element-text.is in
+              ap trim_end split
+                ∙ trim_end_other (take (end - 1) text) way.element-text.value
+                    (grind only (way.is_blank.ensures.value, way.if-is_blank.is))
+                ∙ sym split
+        ])
