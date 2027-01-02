@@ -149,7 +149,7 @@ program that runs the unit tests under Rattle isn't proved. The rule sets `const
 Of 18 bugs planted in the proved files, such as lengths that may differ, a `\n` that ends a chunk's size, or a blank before the colon, the proof
 refused 18.
 
-A `StatusCode` can be compared with `==` in plain Rattle. The other types can only be compared in Rattle's Rust dialect or through their texts.
+A `StatusCode`, a `Method` and a `Version` can be compared with `==` in plain Rattle. A proof can use that two equal versions are the same version. The other types can only be compared in Rattle's Rust dialect or through their texts.
 Under Rattle a panic in this library prints no message, since the library promises to do no IO.
 
 ## Tests

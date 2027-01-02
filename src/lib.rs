@@ -47,6 +47,10 @@ mod token;
 #[path = "plain/token.rs"]
 mod token;
 pub mod uri;
+#[cfg(all(target_os = "linux", target_env = ""))]
+mod version;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/version.rs"]
 mod version;
 
 pub use body::Body;

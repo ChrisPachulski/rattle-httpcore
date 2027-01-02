@@ -3,16 +3,17 @@
 #![dialect(Rust)]
 
 use std::fmt;
+use std::lang::rust::native;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::token::is_name;
 
 /// A request method.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, native::PartialEq, native::Eq, native::Hash)]
 pub struct Method(Inner);
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, native::PartialEq, native::Eq, native::Hash)]
 enum Inner {
     Options,
     Get,

@@ -2,7 +2,7 @@
 
 #![targets("x86_64-linux")]
 
-use rattle_httpcore::{Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri};
+use rattle_httpcore::{Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri, Version};
 
 ghost { from Rattle.rattle_httpcore.specs use bytes_of };
 
@@ -37,6 +37,18 @@ pub fn cut(text: &[u8], at: usize) -> Vec<u8>
     let mut all = head.to_vec();
     all.extend_from_slice(rest.as_slice());
     all
+}
+
+/// Versions that compare as the same are the same.
+pub fn is_same_version(one: Version, other: Version) -> bool
+    ensures { result ≡ true → one ≡ other }
+{
+    one == other
+}
+
+/// Methods can be compared too.
+pub fn is_get(request: &Request<()>) -> bool {
+    *request.method() == Method::GET && request.version() == Version::HTTP_11
 }
 
 /// What has no contract can be called too.
