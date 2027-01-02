@@ -201,7 +201,9 @@ impl HeaderName {
     }
 
     /// Refuses upper case letters.
-    pub fn from_lowercase(name: &[u8]) -> Result<HeaderName, InvalidHeaderName> {
+    pub fn from_lowercase(name: &[u8]) -> Result<HeaderName, InvalidHeaderName>
+        ensures { specs.is_ok result ≡ true → specs.is_header_name name.now ≡ true }
+    {
         if name.iter().any(|b| b.is_ascii_uppercase()) {
             return Err(InvalidHeaderName(()));
         }
