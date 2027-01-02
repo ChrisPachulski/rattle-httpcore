@@ -45,6 +45,10 @@ and in `BUILD.bazel`, `"@rattle_httpcore//:rattle_httpcore"` among the `deps`. B
 you build, so yours needs one for `rattle` too, as in this repository's `MODULE.bazel`. Change the path of `rattle` to your
 checkout of it, with its compiler built.
 
+A program in plain Rattle that is proved can call all of this: nothing here does any IO by itself. What it can rely on is under
+[Proof status](#proof-status). [tests/consumer](tests/consumer/src/lib.rt) is such a program. It proves that a header's value never has a line
+break in it, whatever a user typed.
+
 With cargo: `rattle_httpcore = { git = "https://github.com/ChrisPachulski/rattle-httpcore" }`.
 
 ```rust
@@ -118,6 +122,11 @@ undefined behaviour, as far as Rattle's own assumptions hold (see its docs). The
 | `Encoder`'s chunks, `chunk_is_read_back` | What is written for a chunk, and at the end, is read back as the same data and nothing else. |
 | `HeaderName::from_bytes`, `Method::from_bytes` | They take exactly the names made of token bytes, and of a header's at most 65535. A method keeps its text. |
 | `HeaderValue::from_bytes`, `from_str`, `from_maybe_shared` | They take exactly the bytes that are allowed, and keep them. |
+| `HeaderValue::as_bytes`, `to_str` | They give the value's own bytes. That `to_str` refuses only what it should is tested. |
+| `StatusCode` | `from_u16` takes exactly 100 to 999, and `from_bytes` exactly the three digits of one. `is_success` and its like are true exactly for their hundred. |
+| `Method::is_safe`, `is_idempotent` | True exactly for the methods that `specs/Method.antt` lists. |
+| `Bytes` | What `to_vec`, `split_to`, `split_off`, `truncate` and `clear` give and leave, as lists of bytes. Not `slice`, and `len` is only proved to be no less than the number of bytes. |
+| `Request`, `Response` | `new`, `from_parts`, `into_parts`, `into_body` and the methods that read or lend a part: each is about its own part, and the others stay. Not `map` or the builders. |
 | `ReadBuffer` | What is unread after each call, but for `space`, `keep` and `skip_line_breaks`. |
 
 `request_head`, `response_head`, the reading of the framing, and the decoder's step for one byte are also proved never to panic, whatever
@@ -137,6 +146,9 @@ program that runs the unit tests under Rattle isn't proved. The rule sets `const
 
 Of 18 bugs planted in the proved files, such as lengths that may differ, a `\n` that ends a chunk's size, or a blank before the colon, the proof
 refused 18.
+
+A `StatusCode` can be compared with `==` in plain Rattle. The other types can only be compared in Rattle's Rust dialect or through their texts.
+Under Rattle a panic in this library prints no message, since the library promises to do no IO.
 
 ## Tests
 
