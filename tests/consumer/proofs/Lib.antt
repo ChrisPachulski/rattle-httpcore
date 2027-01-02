@@ -6,6 +6,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.consumer.specs use has
 from Rattle.rattle_httpcore.specs use every, is_value_byte
 from RattleGenerated.Prelude use List, length, ◌≡◌
+from native.List use take-append-drop
 from std.Bool use false, true
 from std.List use [], ◌∷◌
 from std.Path use refl
@@ -19,4 +20,4 @@ pub no_return : (text : List ℕ) → every is_value_byte text ≡ true → has 
 no_return [] _ = refl
 no_return (x ∷ rest) fits = grind (no_return rest)
 
-pub ruleset default_tactic = (auto, no_feed, no_return)
+pub ruleset default_tactic = (auto, no_feed, no_return, take-append-drop)

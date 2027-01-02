@@ -29,14 +29,14 @@ pub fn is_redirect(code: u16) -> bool
 }
 
 /// The two parts of a text that is cut in two are the text.
-pub fn cut(text: &[u8], at: usize) -> bool
-    ensures { at ≤ length text.now → result ≡ true }
+pub fn cut(text: &[u8], at: usize) -> Vec<u8>
+    ensures { result ≡ text.now }
 {
     let mut rest = Bytes::copy_from_slice(text);
     let head = rest.split_to(at);
     let mut all = head.to_vec();
     all.extend_from_slice(rest.as_slice());
-    all.as_slice() == text
+    all
 }
 
 /// What has no contract can be called too.
@@ -49,5 +49,5 @@ pub fn others() -> usize {
     let mut headers = HeaderMap::new();
     headers.insert(HeaderName::from_static("x-a"), HeaderValue::from_static("b"));
     let response = Response::new(request.uri().path().len());
-    headers.len() + *response.body()
+    if headers.is_empty() { 0 } else { *response.body() }
 }
