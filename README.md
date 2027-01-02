@@ -123,6 +123,8 @@ undefined behaviour, as far as Rattle's own assumptions hold (see its docs). The
 | `HeaderName::from_bytes`, `Method::from_bytes` | They take exactly the names made of token bytes, and of a header's at most 65535. A method keeps its text. |
 | `HeaderValue::from_bytes`, `from_str`, `from_maybe_shared` | They take exactly the bytes that are allowed, and keep them. |
 | `HeaderValue::as_bytes`, `to_str` | They give the value's own bytes. That `to_str` refuses only what it should is tested. |
+| `HeaderValue::from_static`, `len`, `is_empty`, `set_sensitive`, `is_sensitive` | A static text becomes a value with just its bytes, `is_empty` is true exactly when `len` is 0, and the mark is the one that was set. |
+| `HeaderName::from_lowercase` | What it takes is a name by the rules of a header's name. That it takes each such name is tested. |
 | `StatusCode` | `from_u16` takes exactly 100 to 999, and `from_bytes` exactly the three digits of one. `is_success` and its like are true exactly for their hundred. |
 | `Method::is_safe`, `is_idempotent` | True exactly for the methods that `specs/Method.antt` lists. |
 | `Bytes` | What `to_vec`, `split_to`, `split_off`, `truncate` and `clear` give and leave, as lists of bytes. Not `slice`, and `len` is only proved to be no less than the number of bytes. |
