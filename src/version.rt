@@ -1,10 +1,15 @@
+//! HTTP versions. `plain/version.rs` is the same code for cargo.
+
+#![dialect(Rust)]
+
 use std::fmt;
+use std::lang::rust::native;
 
 /// An HTTP version.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, native::PartialEq, native::Eq, native::PartialOrd, native::Ord, native::Hash)]
 pub struct Version(Http);
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, native::PartialEq, native::Eq, native::PartialOrd, native::Ord, native::Hash)]
 enum Http {
     Http09,
     Http10,

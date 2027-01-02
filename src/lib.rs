@@ -25,8 +25,20 @@ pub mod method;
 #[cfg(not(all(target_os = "linux", target_env = "")))]
 #[path = "plain/method.rs"]
 pub mod method;
+#[cfg(all(target_os = "linux", target_env = ""))]
 pub mod request;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/request.rs"]
+pub mod request;
+#[cfg(all(target_os = "linux", target_env = ""))]
 pub mod response;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/response.rs"]
+pub mod response;
+#[cfg(all(target_os = "linux", target_env = ""))]
+pub mod status;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/status.rs"]
 pub mod status;
 mod text;
 #[cfg(all(target_os = "linux", target_env = ""))]
@@ -35,12 +47,16 @@ mod token;
 #[path = "plain/token.rs"]
 mod token;
 pub mod uri;
+#[cfg(all(target_os = "linux", target_env = ""))]
+mod version;
+#[cfg(not(all(target_os = "linux", target_env = "")))]
+#[path = "plain/version.rs"]
 mod version;
 
 pub use body::Body;
 pub use bytes::Bytes;
 pub use convert::IntoPart;
-pub use error::{Error, Result};
+pub use error::{BoxError, Error, Result};
 pub use extensions::Extensions;
 pub use header::{HeaderMap, HeaderName, HeaderValue};
 pub use method::Method;
@@ -49,6 +65,3 @@ pub use response::Response;
 pub use status::StatusCode;
 pub use uri::Uri;
 pub use version::Version;
-
-/// What a body or a service may fail with.
-pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

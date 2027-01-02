@@ -1,0 +1,28 @@
+-- Status codes, which are numbers of three digits.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, ◌≡◌
+from Rattle.rattle_httpcore.types use status-InvalidStatusCode as InvalidStatusCode, status-StatusCode as StatusCode
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+
+abbrev pub is_status : ℕ → Bool
+is_status code = leb 100 code && leb code 999
+
+-- `from_u16` takes the codes from 100 to 999, and nothing else.
+abbrev pub IsStatus : ℕ → Result StatusCode InvalidStatusCode → Type 0
+IsStatus code (Ok status) = (is_status code ≡ true) × (status.field-0 ≡ code)
+IsStatus code (Err _) = is_status code ≡ false
+
+abbrev pub is_digit_from : (least byte : ℕ) → Bool
+is_digit_from least byte = leb least byte && leb byte 57
+
+-- The number that three digits stand for. The first isn't a zero.
+abbrev pub status_in : List ℕ → Option ℕ
+status_in (a ∷ b ∷ c ∷ []) =
+    cond (is_digit_from 49 a && is_digit_from 48 b && is_digit_from 48 c) (Some ((a - 48) * 100 + (b - 48) * 10 + (c - 48))) None
+status_in _ = None
+
+abbrev pub ReadsStatus : List ℕ → Result StatusCode InvalidStatusCode → Type 0
+ReadsStatus digits (Ok status) = status_in digits ≡ Some status.field-0
+ReadsStatus digits (Err _) = status_in digits ≡ None

@@ -1,0 +1,65 @@
+//! A program in plain Rattle that uses the library. `bazel build` proves what it says from the library's contracts.
+
+#![targets("x86_64-linux")]
+
+use rattle_httpcore::{Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri, Version};
+
+ghost { from Rattle.rattle_httpcore.specs use bytes_of };
+
+/// A header's value never has a line break in it, whatever a user typed. So nobody can add a header by way of one.
+pub fn cookie(typed: &[u8]) -> Option<HeaderValue>
+    ensures {
+        elim result [ Some value ↦ (specs.has 10 (bytes_of value.bytes) ≡ false) × (specs.has 13 (bytes_of value.bytes) ≡ false) | None ↦ ⊤ ]
+    }
+{
+    match HeaderValue::from_bytes(typed) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
+/// A number that is a redirect's status is between 300 and 399.
+pub fn is_redirect(code: u16) -> bool
+    ensures { result ≡ true → (300 ≤ code) × (code < 400) }
+{
+    match StatusCode::from_u16(code) {
+        Ok(status) => status.is_redirection(),
+        Err(_) => false,
+    }
+}
+
+/// The two parts of a text that is cut in two are the text.
+pub fn cut(text: &[u8], at: usize) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut rest = Bytes::copy_from_slice(text);
+    let head = rest.split_to(at);
+    let mut all = head.to_vec();
+    all.extend_from_slice(rest.as_slice());
+    all
+}
+
+/// Versions that compare as the same are the same.
+pub fn is_same_version(one: Version, other: Version) -> bool
+    ensures { result ≡ true → one ≡ other }
+{
+    one == other
+}
+
+/// Methods can be compared too.
+pub fn is_get(request: &Request<()>) -> bool {
+    *request.method() == Method::GET && request.version() == Version::HTTP_11
+}
+
+/// What has no contract can be called too.
+pub fn others() -> usize {
+    let uri: Uri = Uri::from_static("http://example.com/a?b=c");
+    let request = match Request::builder().method(Method::GET).uri(uri).header("host", "example.com").body(()) {
+        Ok(request) => request,
+        Err(_) => Request::new(()),
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(HeaderName::from_static("x-a"), HeaderValue::from_static("b"));
+    let response = Response::new(request.uri().path().len());
+    if headers.is_empty() { 0 } else { *response.body() }
+}

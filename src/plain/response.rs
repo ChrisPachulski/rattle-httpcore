@@ -1,4 +1,5 @@
-//! Requests.
+//! Responses.
+//! This is `../response.rt` without its contracts, for cargo. `oracle/tests/twin.rs` compares the two.
 
 use std::any::Any;
 use std::fmt;
@@ -7,82 +8,46 @@ use crate::convert::IntoPart;
 use crate::error::Result;
 use crate::extensions::Extensions;
 use crate::header::{HeaderMap, HeaderName, HeaderValue};
-use crate::method::Method;
-use crate::uri::Uri;
+use crate::status::StatusCode;
 use crate::version::Version;
 
 /// A head and a body.
 #[derive(Clone, Default)]
-pub struct Request<T> {
+pub struct Response<T> {
     head: Parts,
     body: T,
 }
 
-/// The head of a request.
+/// The head of a response.
 #[derive(Clone, Default)]
 pub struct Parts {
-    pub method: Method,
-    pub uri: Uri,
+    pub status: StatusCode,
     pub version: Version,
     pub headers: HeaderMap,
     pub extensions: Extensions,
 }
 
-/// Starts a `Builder` with a method and a URI.
-macro_rules! shortcuts {
-    ($($name:ident $method:ident;)*) => {
-        impl Request<()> {
-            pub fn builder() -> Builder {
-                Builder::new()
-            }
-
-            $(
-                pub fn $name<T>(uri: T) -> Builder
-                where
-                    T: IntoPart<Uri>,
-                {
-                    Builder::new().method(Method::$method).uri(uri)
-                }
-            )*
-        }
-    };
+impl Response<()> {
+    pub fn builder() -> Builder {
+        Builder::new()
+    }
 }
 
-shortcuts! {
-    get GET;
-    post POST;
-    put PUT;
-    delete DELETE;
-    head HEAD;
-    options OPTIONS;
-    patch PATCH;
-    trace TRACE;
-    connect CONNECT;
-}
-
-impl<T> Request<T> {
-    /// `GET /` with this body.
-    pub fn new(body: T) -> Request<T> {
-        Request {
+impl<T> Response<T> {
+    /// `200 OK` with this body.
+    pub fn new(body: T) -> Response<T> {
+        Response {
             head: Parts::default(),
             body,
         }
     }
 
-    pub fn method(&self) -> &Method {
-        &self.head.method
+    pub fn status(&self) -> StatusCode {
+        self.head.status
     }
 
-    pub fn method_mut(&mut self) -> &mut Method {
-        &mut self.head.method
-    }
-
-    pub fn uri(&self) -> &Uri {
-        &self.head.uri
-    }
-
-    pub fn uri_mut(&mut self) -> &mut Uri {
-        &mut self.head.uri
+    pub fn status_mut(&mut self) -> &mut StatusCode {
+        &mut self.head.status
     }
 
     pub fn version(&self) -> Version {
@@ -121,8 +86,8 @@ impl<T> Request<T> {
         self.body
     }
 
-    pub fn from_parts(head: Parts, body: T) -> Request<T> {
-        Request { head, body }
+    pub fn from_parts(head: Parts, body: T) -> Response<T> {
+        Response { head, body }
     }
 
     pub fn into_parts(self) -> (Parts, T) {
@@ -130,22 +95,21 @@ impl<T> Request<T> {
     }
 
     /// The same head with another body.
-    pub fn map<F, U>(self, change: F) -> Request<U>
+    pub fn map<F, U>(self, change: F) -> Response<U>
     where
         F: FnOnce(T) -> U,
     {
-        Request {
+        Response {
             head: self.head,
             body: change(self.body),
         }
     }
 }
 
-impl<T: fmt::Debug> fmt::Debug for Request<T> {
+impl<T: fmt::Debug> fmt::Debug for Response<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Request")
-            .field("method", &self.head.method)
-            .field("uri", &self.head.uri)
+        f.debug_struct("Response")
+            .field("status", &self.head.status)
             .field("version", &self.head.version)
             .field("headers", &self.head.headers)
             .field("body", &self.body)
@@ -156,15 +120,14 @@ impl<T: fmt::Debug> fmt::Debug for Request<T> {
 impl fmt::Debug for Parts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Parts")
-            .field("method", &self.method)
-            .field("uri", &self.uri)
+            .field("status", &self.status)
             .field("version", &self.version)
             .field("headers", &self.headers)
             .finish()
     }
 }
 
-/// Builds a request step by step. The first error is kept until `body`.
+/// Builds a response step by step. The first error is kept until `body`.
 #[derive(Debug)]
 pub struct Builder {
     parts: Result<Parts>,
@@ -183,44 +146,17 @@ impl Builder {
         }
     }
 
-    pub fn method<T>(mut self, method: T) -> Builder
+    pub fn status<T>(mut self, status: T) -> Builder
     where
-        T: IntoPart<Method>,
+        T: IntoPart<StatusCode>,
     {
         if let Ok(parts) = &mut self.parts {
-            match method.into_part() {
-                Ok(method) => parts.method = method,
+            match status.into_part() {
+                Ok(status) => parts.status = status,
                 Err(e) => self.parts = Err(e),
             }
         }
         self
-    }
-
-    pub fn uri<T>(mut self, uri: T) -> Builder
-    where
-        T: IntoPart<Uri>,
-    {
-        if let Ok(parts) = &mut self.parts {
-            match uri.into_part() {
-                Ok(uri) => parts.uri = uri,
-                Err(e) => self.parts = Err(e),
-            }
-        }
-        self
-    }
-
-    pub fn uri_ref(&self) -> Option<&Uri> {
-        match &self.parts {
-            Ok(parts) => Some(&parts.uri),
-            Err(_) => None,
-        }
-    }
-
-    pub fn method_ref(&self) -> Option<&Method> {
-        match &self.parts {
-            Ok(parts) => Some(&parts.method),
-            Err(_) => None,
-        }
     }
 
     /// Adds a value.
@@ -283,9 +219,9 @@ impl Builder {
         }
     }
 
-    /// Gives the request, or the first error of the steps before.
-    pub fn body<T>(self, body: T) -> Result<Request<T>> {
-        Ok(Request {
+    /// Gives the response, or the first error of the steps before.
+    pub fn body<T>(self, body: T) -> Result<Response<T>> {
+        Ok(Response {
             head: self.parts?,
             body,
         })
@@ -298,38 +234,23 @@ mod tests {
 
     #[test]
     fn builds_and_takes_apart() {
-        let request = Request::builder()
-            .method("PUT")
-            .uri("/a?b")
-            .header("X-A", "1")
-            .header(crate::header::ACCEPT, HeaderValue::from_static("2"))
-            .header("x-a", 3u16)
-            .extension(5u8)
-            .body("body")
+        let response = Response::builder()
+            .status(404u16)
+            .header("a", "b")
+            .body("x")
             .unwrap();
-        assert_eq!(
-            (request.method(), request.uri().path()),
-            (&Method::PUT, "/a")
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let (parts, body) = response.into_parts();
+        let mut response = Response::from_parts(parts, body.len());
+        *response.status_mut() = StatusCode::OK;
+        assert_eq!((response.status().as_u16(), *response.body()), (200, 1));
+        assert!(Response::builder().status(1000u16).body(()).is_err());
+        assert!(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("", "")
+                .body(())
+                .is_err()
         );
-        assert_eq!(request.headers().get_all("x-a").iter().count(), 2);
-        assert_eq!(request.extensions().get::<u8>(), Some(&5));
-        let (parts, body) = request.map(|body| body.len()).into_parts();
-        assert_eq!((parts.headers.len(), body), (3, 4));
-        let request = Request::from_parts(parts, ());
-        assert_eq!(request.version(), Version::HTTP_11);
-    }
-
-    #[test]
-    fn keeps_the_first_error() {
-        let why = Request::get("/ ").header("a b", "").body(()).unwrap_err();
-        assert_eq!(why.to_string(), "invalid uri character");
-        let why = Request::post("/")
-            .header("a b", "")
-            .uri(" ")
-            .body(())
-            .unwrap_err();
-        assert_eq!(why.to_string(), "invalid HTTP header name");
-        assert!(Request::get("/").header("a", "\n").body(()).is_err());
-        assert!(Request::builder().method("").body(()).is_err());
     }
 }

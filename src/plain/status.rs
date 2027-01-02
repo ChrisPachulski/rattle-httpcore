@@ -1,3 +1,5 @@
+//! Status codes. This is `../status.rt` without its contracts, for cargo. `oracle/tests/twin.rs` compares the two.
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -231,7 +233,6 @@ impl fmt::Display for InvalidStatusCode {
 impl std::error::Error for InvalidStatusCode {}
 
 /// Every code from 100 to 999, so that `as_str` can lend one.
-#[rustfmt::skip]
 const DIGITS: &str = "\
 100101102103104105106107108109110111112113114115116117118119\
 120121122123124125126127128129130131132133134135136137138139\

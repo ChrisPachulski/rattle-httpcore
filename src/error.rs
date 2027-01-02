@@ -91,3 +91,6 @@ impl From<Infallible> for Error {
         match e {}
     }
 }
+
+/// What a body or a service may fail with.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

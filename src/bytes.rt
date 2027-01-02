@@ -2,7 +2,8 @@
 
 #![dialect(Rust)]
 
-ghost { from Rattle.rattle_httpcore.specs use bytes_of };
+ghost { from Rattle.rattle_httpcore.specs use bytes_of, size_of };
+ghost { from native.List use drop, take };
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -59,18 +60,24 @@ impl Bytes {
         }
     }
 
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> usize
+        ensures { result ≡ size_of self.now }
+    {
         match &self.0 {
             Repr::Static(bytes) => bytes.len(),
             Repr::Shared(_, start, end) => *end - *start,
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (size_of self.now) 0 }
+    {
         self.len() == 0
     }
 
-    pub fn to_vec(&self) -> Vec<u8> {
+    pub fn to_vec(&self) -> Vec<u8>
+        ensures { result ≡ bytes_of self.now }
+    {
         self.as_slice().to_vec()
     }
 
@@ -97,7 +104,9 @@ impl Bytes {
         self.part(from, to)
     }
 
-    fn part(&self, from: usize, to: usize) -> Bytes {
+    fn part(&self, from: usize, to: usize) -> Bytes
+        ensures { to ≤ size_of self.now → bytes_of result ≡ take (to - from) (drop from (bytes_of self.now)) }
+    {
         match &self.0 {
             Repr::Static(bytes) => Bytes(Repr::Static(&bytes[from..to])),
             Repr::Shared(bytes, start, _) => {
@@ -107,7 +116,9 @@ impl Bytes {
     }
 
     /// Takes the first `at` bytes off and gives them.
-    pub fn split_to(&mut self, at: usize) -> Bytes {
+    pub fn split_to(&mut self, at: usize) -> Bytes
+        ensures { (bytes_of result ≡ take at (bytes_of self.old)) × (bytes_of self.new ≡ drop at (bytes_of self.old)) }
+    {
         let len = self.len();
         assert!(at <= len, "split_to out of bounds: {} <= {}", at, len);
         let head = self.part(0, at);
@@ -116,7 +127,9 @@ impl Bytes {
     }
 
     /// Takes everything from `at` on off and gives it.
-    pub fn split_off(&mut self, at: usize) -> Bytes {
+    pub fn split_off(&mut self, at: usize) -> Bytes
+        ensures { (bytes_of result ≡ drop at (bytes_of self.old)) × (bytes_of self.new ≡ take at (bytes_of self.old)) }
+    {
         let len = self.len();
         assert!(at <= len, "split_off out of bounds: {} <= {}", at, len);
         let tail = self.part(at, len);
@@ -124,13 +137,17 @@ impl Bytes {
         tail
     }
 
-    pub fn truncate(&mut self, len: usize) {
+    pub fn truncate(&mut self, len: usize)
+        ensures { bytes_of self.new ≡ take len (bytes_of self.old) }
+    {
         if len < self.len() {
             *self = self.part(0, len);
         }
     }
 
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+        ensures { bytes_of self.new ≡ [] }
+    {
         *self = Bytes::new();
     }
 }

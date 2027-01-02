@@ -1,5 +1,6 @@
 -- What the default tactic may use.
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rattle_httpcore.crate.proofs.Sizes use part_shared, take_all, take_rest
 from native.List use drop-drop, drop-length, drop-nil, drop-take, drop_of_length-le, take-length, take-nil, take_of_length-le
 
-pub ruleset lists = (auto, drop-drop, drop-length, drop-nil, drop-take, drop_of_length-le, take-length, take-nil, take_of_length-le)
+pub ruleset lists = (auto, drop-drop, drop-length, drop-nil, drop-take, drop_of_length-le, take-length, take-nil, take_of_length-le, part_shared, take_all, take_rest)
