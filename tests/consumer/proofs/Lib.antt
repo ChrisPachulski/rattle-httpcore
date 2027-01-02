@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.consumer.specs use has
+from Rattle.rattle_httpcore.specs use every, is_value_byte
+from RattleGenerated.Prelude use List, length, ◌≡◌
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Path use refl
+
+-- No line feed and no carriage return is a byte of a value.
+pub no_feed : (text : List ℕ) → every is_value_byte text ≡ true → has 10 text ≡ false
+no_feed [] _ = refl
+no_feed (x ∷ rest) fits = grind (no_feed rest)
+
+pub no_return : (text : List ℕ) → every is_value_byte text ≡ true → has 13 text ≡ false
+no_return [] _ = refl
+no_return (x ∷ rest) fits = grind (no_return rest)
+
+pub ruleset default_tactic = (auto, no_feed, no_return)

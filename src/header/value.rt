@@ -83,7 +83,9 @@ impl HeaderValue {
     }
 
     /// Fails unless all of it is visible ASCII.
-    pub fn to_str(&self) -> Result<&str, ToStrError> {
+    pub fn to_str(&self) -> Result<&str, ToStrError>
+        ensures { elim result [ Ok text ↦ text.now ≡ bytes_of self.now.bytes | Err _ ↦ ⊤ ] }
+    {
         let bytes = self.bytes.as_slice();
         if !bytes.iter().all(|b| is_visible(*b)) {
             return Err(ToStrError(()));

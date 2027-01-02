@@ -5,6 +5,7 @@ pub mod Framing
 pub mod Head
 pub mod Header
 pub mod Method
+pub mod Status
 pub mod Text
 
 pub from Body use *
@@ -13,4 +14,5 @@ pub from Framing use *
 pub from Head use *
 pub from Header use *
 pub from Method use *
+pub from Status use *
 pub from Text use *

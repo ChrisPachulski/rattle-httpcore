@@ -8,6 +8,7 @@ pub mod Framing
 pub mod Head
 pub mod Lines
 pub mod Reads
+pub mod Sizes
 pub mod Tactic
 pub mod Words
 pub mod Written

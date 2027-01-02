@@ -2,7 +2,7 @@
 from Prim.Native.Nat use ℕ, ◌-◌
 from RattleGenerated.Prelude use List, None, Option, Some, ◌≡◌
 from Rattle.rattle_httpcore.types use Shared, Static, bytes-Bytes as Bytes, bytes-Repr as Repr, h1-buffer-ReadBuffer as ReadBuffer
-from native.List use drop, take
+from native.List use drop, length, take
 from std.List use [], ◌∷◌
 
 -- The bytes that it stands for, wherever they are.
@@ -12,6 +12,14 @@ held (Shared bytes start end) = take (end - start) (drop start bytes)
 
 abbrev pub bytes_of : Bytes → List ℕ
 bytes_of it = held it.field-0
+
+-- How many they are: see `size_fits` in `proofs/Sizes.antt`.
+abbrev pub size_held : Repr → ℕ
+size_held (Static bytes) = length bytes.now
+size_held (Shared _ start end) = end - start
+
+abbrev pub size_of : Bytes → ℕ
+size_of it = size_held it.field-0
 
 -- What came in and wasn't used yet.
 abbrev pub unread : ReadBuffer → List ℕ

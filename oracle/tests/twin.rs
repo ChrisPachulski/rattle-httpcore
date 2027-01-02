@@ -36,11 +36,13 @@ fn code(text: &str) -> String {
 
 #[test]
 fn twins_are_the_same() {
-    for name in ["bytes", "token", "method", "h1/buffer", "h1/chunk", "h1/decode", "h1/framing", "h1/head", "header/name", "header/value"] {
+    for name in ["bytes", "token", "method", "request", "response", "status", "h1/buffer", "h1/chunk", "h1/decode", "h1/framing", "h1/head", "header/name", "header/value"] {
         let read = |path: String| std::fs::read_to_string(path).unwrap();
         let proved = read(format!("../src/{name}.rt"));
         let plain = read(format!("../src/plain/{name}.rs"));
         assert!(!plain.contains("ensures"));
+        // A type with these has the usual laws of `==` and its like for a proved program.
+        let proved = proved.replace("use std::lang::rust::native;\n", "").replace("native::", "");
         let (proved, plain) = (code(&proved), code(&plain));
         assert!(plain.len() > 300);
         assert!(proved == plain, "{name}");

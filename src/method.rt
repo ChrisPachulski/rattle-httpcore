@@ -84,14 +84,18 @@ impl Method {
         }
     }
 
-    pub fn is_safe(&self) -> bool {
+    pub fn is_safe(&self) -> bool
+        ensures { result ≡ specs.is_safe self.now }
+    {
         matches!(
             self.0,
             Inner::Get | Inner::Head | Inner::Options | Inner::Trace | Inner::Query
         )
     }
 
-    pub fn is_idempotent(&self) -> bool {
+    pub fn is_idempotent(&self) -> bool
+        ensures { result ≡ specs.is_idempotent self.now }
+    {
         matches!(self.0, Inner::Put | Inner::Delete) || self.is_safe()
     }
 }

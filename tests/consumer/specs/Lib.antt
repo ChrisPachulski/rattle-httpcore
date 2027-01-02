@@ -1,0 +1,9 @@
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List
+from native.Bool use eqb
+from std.Bool use Bool, false, ◌||◌
+from std.List use [], ◌∷◌
+
+abbrev pub has : (byte : ℕ) → List ℕ → Bool
+has _ [] = false
+has byte (x ∷ rest) = eqb x byte || has byte rest

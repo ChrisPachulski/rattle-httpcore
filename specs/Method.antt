@@ -5,7 +5,7 @@ from Rattle.rattle_httpcore.specs.Header use is_name
 from Rattle.rattle_httpcore.types use
     Connect, Delete, Get, Head, Options, Other, Patch, Post, Put, Query, Trace, method-Inner as Inner,
     method-InvalidMethod as InvalidMethod, method-Method as Method-Value
-from std.Bool use false, true
+from std.Bool use Bool, false, true
 from std.List use [], ◌∷◌
 
 abbrev pub text_of : Inner → List ℕ
@@ -28,3 +28,23 @@ method_text it = text_of it.field-0
 abbrev pub IsMethod : List ℕ → Result Method-Value InvalidMethod → Type 0
 IsMethod name (Ok method) = (is_name name ≡ true) × (method_text method ≡ name)
 IsMethod name (Err _) = is_name name ≡ false
+
+-- RFC 9110's safe methods, and QUERY: a server may answer one as often as it is asked.
+abbrev pub safe : Inner → Bool
+safe Get = true
+safe Head = true
+safe Options = true
+safe Trace = true
+safe Query = true
+safe _ = false
+
+abbrev pub is_safe : Method-Value → Bool
+is_safe it = safe it.field-0
+
+abbrev pub idempotent : Inner → Bool
+idempotent Put = true
+idempotent Delete = true
+idempotent it = safe it
+
+abbrev pub is_idempotent : Method-Value → Bool
+is_idempotent it = idempotent it.field-0

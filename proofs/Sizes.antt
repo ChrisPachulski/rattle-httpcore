@@ -1,0 +1,43 @@
+-- How many bytes a `Bytes` has, and its parts.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use List, min, ◌≡◌
+from Rattle.rattle_httpcore.specs use bytes_of, held, size_held, size_of
+from Rattle.rattle_httpcore.types use Shared, Static, bytes-Bytes as Bytes, bytes-Repr as Repr
+from native.List use drop, drop-drop, drop-take, length, length-drop, length-take, take, take-take, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+
+-- A part of a part of a buffer.
+pub part_shared : (bytes : List ℕ) (start end from to : ℕ) → to ≤ end - start
+    → take ((start + to) - (start + from)) (drop (start + from) bytes) ≡ take (to - from) (drop from (take (end - start) (drop start bytes)))
+part_shared bytes start end from to fits =
+    let size : (start + to) - (start + from) ≡ to - from = omega in
+    let least : min (to - from) ((end - start) - from) ≡ to - from = omega in
+    ap (λ count. take count (drop (start + from) bytes)) size
+    ∙ sym (ap (take (to - from)) (drop-take from (end - start) (drop start bytes))
+      ∙ take-take (to - from) ((end - start) - from) (drop from (drop start bytes))
+      ∙ ap (λ count. take count (drop from (drop start bytes))) least
+      ∙ ap (take (to - from)) (drop-drop from start bytes))
+
+size_fits : (it : Repr) → length (held it) ≤ size_held it
+size_fits (Static bytes) = omega
+size_fits (Shared bytes start end) =
+    let is : length (take (end - start) (drop start bytes)) ≡ min (end - start) (length (drop start bytes)) =
+      length-take (end - start) (drop start bytes) in
+    omega
+
+pub take_all : (it : Bytes) (count : ℕ) → size_of it ≤ count → take count (bytes_of it) ≡ bytes_of it
+take_all it count most =
+    let fits : length (bytes_of it) ≤ size_of it = size_fits it.field-0 in
+    take_of_length-le (bytes_of it) omega
+
+pub take_rest : (it : Bytes) (at : ℕ) → take (size_of it - at) (drop at (bytes_of it)) ≡ drop at (bytes_of it)
+take_rest it at =
+    let fits : length (bytes_of it) ≤ size_of it = size_fits it.field-0 in
+    let left : length (drop at (bytes_of it)) ≡ length (bytes_of it) - at = length-drop at (bytes_of it) in
+    take_of_length-le (drop at (bytes_of it)) omega
+
+-- An empty one has no bytes.
+pub none_held : (it : Bytes) → size_of it ≡ 0 → length (bytes_of it) ≡ 0
+none_held it none =
+    let fits : length (bytes_of it) ≤ size_of it = size_fits it.field-0 in
+    omega
